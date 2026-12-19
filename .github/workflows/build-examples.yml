@@ -27,6 +27,15 @@ jobs:
             echo "=== $p"
             python tools/build.py "$p"
           done
+      - name: Build and validate Lanes
+        shell: bash
+        run: python tools/build.py plugins/Lanes
+      - name: Lanes end-to-end tests (sequencer -> synth, save/restore, ALSA-port sequencers)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get install -y -q libasound2-dev
+          sh plugins/Lanes/tests/run_tests.sh
       - name: Desktop builds (cross-compiled for all four platforms) and local install
         shell: bash
         run: |
@@ -43,4 +52,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: examples-${{ matrix.os }}
-          path: examples/*/dist/*.zip
+          path: |
+            examples/*/dist/*.zip
+            plugins/Lanes/build/deltaphoenix78 - VST - Lanes/

@@ -993,14 +993,22 @@ static int runState(const std::string& path)
         if (n > 0 && ptr) base.assign((const uint8_t*)ptr, (const uint8_t*)ptr + n);
     }
     const int numParams = e->numParams;
-    char* line = nullptr;
-    size_t cap = 0;
-    ssize_t len;
     int status = 0;
-    // getline needs <stdio.h>; lines can be long (a chunk is a few KB)
-    while ((len = getline(&line, &cap, stdin)) >= 0)
+    // Read whole lines of any length (a chunk is a few KB) with standard C only: POSIX getline() does not exist on
+    // Windows, where it broke the host_sim build.
+    std::string text;
+    for (;;)
     {
-        std::string text(line, (size_t)len);
+        text.clear();
+        char buf[4096];
+        bool gotAny = false;
+        while (std::fgets(buf, sizeof(buf), stdin) != nullptr)
+        {
+            gotAny = true;
+            text += buf;
+            if (!text.empty() && text.back() == '\n') break;
+        }
+        if (!gotAny) break;
         while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
         if (text.empty()) continue;
         if (!base.empty()) disp(e, effSetChunk, 0, (VstIntPtr)base.size(), base.data());
@@ -1040,7 +1048,6 @@ static int runState(const std::string& path)
         else { std::fprintf(stderr, "host_sim: unknown state command: %s\n", text.c_str()); status = 1; break; }
         std::fflush(stdout);
     }
-    std::free(line);
     mpcClose(p);
     return status;
 }
