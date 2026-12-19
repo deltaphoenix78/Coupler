@@ -140,11 +140,17 @@ int main(int argc, char** argv)
         std::vector<std::string> menu;
         const int ap = rack.index("A Plugin");
         std::string all;
-        for (int k = 0; k <= 4; ++k) { rack.fx->setParameter(rack.fx, ap, k / 63.0f); menu.push_back(rack.display(ap)); all += menu.back() + " | "; }
+        for (int k = 0; k <= 64; ++k)
+        {
+            rack.fx->setParameter(rack.fx, ap, k / 64.0f);
+            const std::string d = rack.display(ap);
+            if (menu.empty() || menu.back() != d) { menu.push_back(d); all += d + " | "; }
+        }
         std::printf("INFO  plugin menu: %s\n", all.c_str());
         auto has = [&](const char* n) { for (auto& m : menu) if (m == n) return true; return false; };
         hasPortSeq = has("Port Seq");
-        CHECK(menu[0] == "None" && has("Pulse Seq") && has("Simple Synth") && !has("Lanes"), "slot menu lists the other plugins (and not Lanes itself)");
+        CHECK(menu[0] == "None" && has("Pulse Seq") && has("Simple Synth") && !has("Lanes") && !has("(none here)"),
+              "every position of the plugin knob is None or a real plugin (and never Lanes itself)");
 
         // 2. sequencer -> synth
         CHECK(rack.choose("A Plugin", "Pulse Seq", 63), "load Pulse Seq into slot A");
@@ -207,8 +213,8 @@ int main(int argc, char** argv)
         const int bp = rack.index("B Plugin"), ap = rack.index("A Plugin");
         for (int k = 0; k < 40; ++k)
         {
-            rack.fx->setParameter(rack.fx, bp, (float)(k % 3) / 63.0f);
-            rack.fx->setParameter(rack.fx, ap, (float)((k + 1) % 3) / 63.0f);
+            rack.fx->setParameter(rack.fx, bp, (float)(k % 3) * 0.5f);
+            rack.fx->setParameter(rack.fx, ap, (float)((k + 1) % 3) * 0.5f);
             rack.display(33 + 16); rack.display(33);   // UI-thread queries while swapping
             std::this_thread::sleep_for(std::chrono::milliseconds(k % 2 ? 3 : 25));
         }

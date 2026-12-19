@@ -13,7 +13,8 @@ so you can record it into clips like any other instrument.
 2. MPC OS 3.10.1 or later, with Preferences → Enhancements (Beta) → **Enable Enhancements** and **External Plugin
    Support** on.
 3. Load **Lanes** on a plugin track (External Plugins).
-4. **RACK** page: pick a plugin for each slot (A–D), set its level, pan and mute.
+4. **RACK** page: pick a plugin for each slot (A–D) by touching its **Plugin** knob and turning the Q-Link or the
+   data wheel (the name shows under the knob), then set its level, pan and mute.
 5. **ROUTE** page: set where each slot's MIDI comes from:
    - `Track`: the track's own notes (pads, keyboard, sequence)
    - `Slot A`…`Slot D`: the MIDI that plugin sends out (a sequencer)

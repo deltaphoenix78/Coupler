@@ -256,7 +256,9 @@ public:
         {
             const std::string L = kSlotLetter[s];
             const std::string id = std::string("s") + (char)('a' + s) + "_";
-            addParam(mpc::intParam((id + "plugin").c_str(), (L + " Plugin").c_str(), 0, kMaxPlugins, 0));
+            // The picker spreads 0..1 over "None" + the plugins found on this drive, so every position of the knob is
+            // a real choice whatever is installed (a fixed choice list in the skin cannot know the plugins).
+            addParam(mpc::floatParam((id + "plugin").c_str(), (L + " Plugin").c_str(), 0.0f, 1.0f, 0.0f, "", 3));
             addParam(mpc::floatParam((id + "level").c_str(), (L + " Level").c_str(), -60.0f, 6.0f, 0.0f, "dB", 1));
             addParam(mpc::floatParam((id + "pan").c_str(), (L + " Pan").c_str(), -100.0f, 100.0f, 0.0f, "", 0));
             addParam(mpc::boolParam((id + "mute").c_str(), (L + " Mute").c_str(), false));
@@ -389,6 +391,22 @@ public:
             outL[i] *= masterGain_;
             if (outR) outR[i] *= masterGain_;
         }
+
+        // 5. Tell the MPC about proxy values and names that changed. Only from here, the audio thread, and at most
+        //    every 50 ms: that is how community plugins that work on the device do it (the MPC rebuilds its whole
+        //    plugin screen on each display update). Sent from the loader thread, the MPC lost Lanes' screen.
+        for (int s = 0; s < kSlots; ++s)
+        {
+            uint32_t m = automatePending_[s].exchange(0, std::memory_order_acq_rel);
+            for (int k = 0; m && k < kProxies; ++k)
+                if (m & (1u << k)) { notifyHostParameterChanged(proxyParam(s, k)); m &= ~(1u << k); }
+        }
+        framesSinceDisplayUpdate_ += n;
+        if (framesSinceDisplayUpdate_ >= 2205 && displayUpdatePending_.exchange(false, std::memory_order_acq_rel))
+        {
+            framesSinceDisplayUpdate_ = 0;
+            requestDisplayUpdate();
+        }
     }
 
     // ----- parameters -----------------------------------------------------------------
@@ -436,9 +454,8 @@ public:
             const int v = (int)std::lround(plainValue);
             if (w == spPlugin)
             {
-                if (v <= 0) out = "None";
-                else if (v <= (int)plugins_.size()) out = plugins_[(size_t)v - 1].name;
-                else out = "(none here)";
+                const int i = pluginIndexOf(plainValue);
+                out = i <= 0 ? "None" : plugins_[(size_t)i - 1].name;
                 return true;
             }
             if (w == spBank) { out = std::to_string(v * kProxies + 1) + "-" + std::to_string(v * kProxies + kProxies); return true; }
@@ -530,7 +547,7 @@ public:
                 sl.missingKind = kind;
                 sl.missingState = (index == 0) ? st : std::vector<uint8_t>();
             }
-            set(slotParam((int)s, spPlugin), (float)index);
+            setNormalised(slotParam((int)s, spPlugin), pickerValueOf(index));
             if (index > 0) alsa_.beforeLoad((int)s);
             Hosted* h = index > 0 ? load((int)s, index) : nullptr;
             if (h && kind == 1 && !st.empty())
@@ -546,7 +563,7 @@ public:
             sl.configDirty.store(false, std::memory_order_release);
         }
         for (int s = 0; s < kSlots; ++s) refreshProxies(s);
-        requestDisplayUpdate();
+        displayUpdatePending_.store(true, std::memory_order_release);
     }
 
     // ----- called by the hosted plugins (see hostCallback) ---------------------------------
@@ -761,6 +778,18 @@ private:
         }
     }
 
+    // Picker value (0..1) <-> 1-based index into plugins_ (0 = None).
+    int pluginIndexOf(float v) const
+    {
+        const int n = (int)plugins_.size();
+        return n == 0 ? 0 : mpc::clamp((int)std::lround(mpc::clamp(v, 0.0f, 1.0f) * (float)n), 0, n);
+    }
+    float pickerValueOf(int index) const
+    {
+        const int n = (int)plugins_.size();
+        return n == 0 ? 0.0f : mpc::clamp((float)index / (float)n, 0.0f, 1.0f);
+    }
+
     // Name, value text or unit of the hosted parameter behind a proxy (UI thread).
     std::string innerText(int index, int opcode)
     {
@@ -781,7 +810,7 @@ private:
         info.name         = "Lanes";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC(kUid[0], kUid[1], kUid[2], kUid[3]);
-        info.version      = 1000;
+        info.version      = 1001;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -899,7 +928,7 @@ private:
             if (std::fabs(getNormalised(pi) - v) > 1e-6f)
             {
                 setNormalised(pi, v);
-                notifyHostParameterChanged(pi);
+                automatePending_[s].fetch_or(1u << k, std::memory_order_acq_rel);   // told to the MPC from process()
             }
         }
         sl.proxyDirty.store(0, std::memory_order_release);   // the values just came from the plugin
@@ -921,7 +950,7 @@ private:
                 }
                 if (!sl.configDirty.exchange(false, std::memory_order_acq_rel)) continue;
                 std::lock_guard<std::mutex> loadLock(loaderMutex_);
-                const int want = getInt(slotParam(s, spPlugin));
+                const int want = pluginIndexOf(getNormalised(slotParam(s, spPlugin)));
                 if (want != sl.loadedIndex)
                 {
                     if (want > 0) alsa_.beforeLoad(s);
@@ -937,7 +966,7 @@ private:
                 refreshProxies(s);
                 any = true;
             }
-            if (any) requestDisplayUpdate();
+            if (any) displayUpdatePending_.store(true, std::memory_order_release);   // sent from process()
             std::this_thread::sleep_for(std::chrono::milliseconds(15));
         }
     }
@@ -952,6 +981,9 @@ private:
     std::atomic<float> sr_{44100.0f};
     std::atomic<int> block_{512};
     float masterGain_ = -1.0f;
+    std::atomic<bool> displayUpdatePending_{false};
+    std::atomic<uint32_t> automatePending_[kSlots] = {};
+    int framesSinceDisplayUpdate_ = 1 << 20;
     static thread_local Hosted* constructing_;
 
 };

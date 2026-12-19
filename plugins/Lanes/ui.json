@@ -6,23 +6,19 @@
       "controls": [
         {
           "param": "A Plugin",
-          "widget": "knob",
-          "overlay": "menu"
+          "widget": "knob"
         },
         {
           "param": "B Plugin",
-          "widget": "knob",
-          "overlay": "menu"
+          "widget": "knob"
         },
         {
           "param": "C Plugin",
-          "widget": "knob",
-          "overlay": "menu"
+          "widget": "knob"
         },
         {
           "param": "D Plugin",
-          "widget": "knob",
-          "overlay": "menu"
+          "widget": "knob"
         },
         {
           "param": "A Level",
