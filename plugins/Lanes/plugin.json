@@ -1,0 +1,18 @@
+{
+  "name": "Lanes",
+  "manufacturer": "deltaphoenix78",
+  "version": "1.0.0",
+  "sdk-version": "1.2",
+  "format": "vst2",
+  "kind": "instrument",
+  "uid": "DpLn",
+  "numInputs": 0,
+  "numOutputs": 2,
+  "category": "Utility",
+  "file32": "VST/lanes-arm32.so",
+  "file64": "VST/lanes-arm64.so",
+  "description": "Lanes: host up to four MPC plugins on one track, with an internal MIDI bus so a sequencer plugin can play a synth plugin.",
+  "author": "deltaphoenix78",
+  "url": "",
+  "license": "MIT"
+}

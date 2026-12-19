@@ -1,0 +1,47 @@
+{
+  "name": "Bloom",
+  "manufacturer": "MPC SDK Examples",
+  "version": "1.0.0",
+  "sdk-version": "1.2",
+  "format": "vst2",
+  "kind": "effect",
+  "uid": "MxBl",
+  "numInputs": 2,
+  "numOutputs": 2,
+  "category": "Effect",
+  "shortName": "Bloom",
+  "knobs": [
+    {
+      "parameter": 4,
+      "label": "Size"
+    },
+    {
+      "parameter": 5,
+      "label": "Density"
+    },
+    {
+      "parameter": 1,
+      "label": "Mix"
+    }
+  ],
+  "shiftKnobs": [
+    {
+      "parameter": 2,
+      "label": "Freeze"
+    },
+    {
+      "parameter": 7,
+      "label": "Pitch"
+    },
+    {
+      "parameter": 16,
+      "label": "Feedback"
+    }
+  ],
+  "file32": "VST/bloom-arm32.so",
+  "file64": "VST/bloom-arm64.so",
+  "description": "Granular clouds and freeze: up to 32 grains with harmony-quantised pitch, reverse, spray, diffusion and feedback shimmer, free or on the tempo grid.",
+  "author": "MPC SDK Examples",
+  "url": "",
+  "license": "MIT"
+}

@@ -1,0 +1,61 @@
+{
+  "kit": { "theme": "lime", "accent": "ff6fe0b4" },
+  "qlinkGroups": "columns",
+  "style": { "background": "ff061210", "accent": "ff6fe0b4", "text": "ffeaf6f0", "muted": "ff86a59a" },
+  "pages": [
+    {
+      "name": "CHORD",
+      "background": "page_chord.png",
+      "art": [
+        { "image": "root_strip.png",  "x": 663, "y": 45,  "w": 598, "h": 258, "param": "Root",  "frames": 12 },
+        { "image": "chord_strip.png", "x": 663, "y": 346, "w": 598, "h": 258, "param": "Chord", "frames": 12 }
+      ],
+      "controls": [
+        { "param": "Root",    "widget": "knob", "overlay": "menu" },
+        { "param": "Octave",  "widget": "knob" },
+        "empty", "empty",
+        { "param": "Chord",   "widget": "knob", "overlay": "menu" },
+        { "param": "Mix",     "widget": "knob" },
+        "empty", "empty",
+        { "param": "Voicing", "widget": "knob", "overlay": "menu" },
+        { "param": "Output",  "widget": "fader" },
+        "empty", "empty",
+        { "param": "Notes",   "widget": "knob" }
+      ]
+    },
+    {
+      "name": "STRINGS",
+      "background": "page_strings.png",
+      "art": [
+        { "image": "strings_anim.png", "x": 663, "y": 45, "w": 598, "h": 559, "frames": 8, "animated": true }
+      ],
+      "controls": [
+        { "param": "Type",       "widget": "knob", "overlay": "menu" },
+        { "param": "Excite",     "widget": "knob", "polarity": "bipolar" },
+        "empty", "empty",
+        { "param": "Decay",      "widget": "knob" },
+        { "param": "Low Cut",    "widget": "knob" },
+        "empty", "empty",
+        { "param": "Brightness", "widget": "knob" },
+        { "param": "Width",      "widget": "knob" },
+        "empty", "empty",
+        { "param": "Detune",     "widget": "knob" },
+        { "param": "Duck",       "widget": "knob" }
+      ]
+    },
+    {
+      "name": "CHANGES",
+      "background": "page_changes.png",
+      "art": [
+        { "image": "changes_strip.png", "x": 663, "y": 45, "w": 598, "h": 559, "param": "Progression", "frames": 8 }
+      ],
+      "controls": [
+        { "param": "Progression", "widget": "knob", "overlay": "menu" },
+        "empty", "empty", "empty",
+        { "param": "Change",      "widget": "knob", "overlay": "menu" },
+        "empty", "empty", "empty",
+        { "param": "Glide",       "widget": "knob" }
+      ]
+    }
+  ]
+}

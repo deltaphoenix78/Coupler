@@ -1,0 +1,18 @@
+{
+  "name": "Orbit",
+  "manufacturer": "MPC SDK Examples",
+  "version": "1.0.0",
+  "sdk-version": "1.2",
+  "format": "vst2",
+  "kind": "instrument",
+  "uid": "MxOb",
+  "numInputs": 0,
+  "numOutputs": 2,
+  "category": "Synth",
+  "file32": "VST/orbit-arm32.so",
+  "file64": "VST/orbit-arm64.so",
+  "description": "Orbit: a generative Euclidean polyrhythm instrument. Four rings of tuned bells, woods, glass, kalimbas, drums and gongs drift against each other in time with the MPC.",
+  "author": "MPC SDK Examples",
+  "url": "",
+  "license": "MIT"
+}

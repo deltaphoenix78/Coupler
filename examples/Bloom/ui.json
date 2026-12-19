@@ -1,0 +1,65 @@
+{
+  "kit": { "theme": "violet", "accent": "fff08ad6" },
+  "qlinkGroups": "columns",
+  "style": { "background": "ff0c0714", "accent": "fff08ad6", "text": "fff4eaf6", "muted": "ff9a8aa6" },
+  "pages": [
+    {
+      "name": "CLOUD",
+      "background": "page_cloud.png",
+      "art": [
+        { "image": "cloud_anim.png", "x": 663, "y": 45, "w": 598, "h": 408, "frames": 12, "animated": true }
+      ],
+      "controls": [
+        { "param": "Position", "widget": "knob" },
+        { "param": "Size",     "widget": "knob" },
+        "empty", "empty",
+        { "param": "Spray",    "widget": "knob" },
+        { "param": "Density",  "widget": "knob" },
+        "empty", "empty",
+        { "param": "Drift",    "widget": "knob" },
+        { "param": "Shape",    "widget": "knob" },
+        "empty", "empty",
+        { "param": "Sync",     "widget": "knob", "overlay": "menu" },
+        { "param": "Width",    "widget": "knob" },
+        { "param": "Freeze",   "widget": "switch" },
+        { "param": "Mix",      "widget": "knob" }
+      ]
+    },
+    {
+      "name": "PITCH",
+      "background": "page_pitch.png",
+      "art": [
+        { "image": "harmony_strip.png", "x": 663, "y": 45, "w": 598, "h": 559, "param": "Harmony", "frames": 8 }
+      ],
+      "controls": [
+        { "param": "Pitch",      "widget": "knob", "polarity": "bipolar" },
+        { "param": "Reverse",    "widget": "knob" },
+        "empty", "empty",
+        { "param": "Harmony",    "widget": "knob", "overlay": "menu" },
+        "empty", "empty", "empty",
+        { "param": "Pitch Rand", "widget": "knob" },
+        "empty", "empty", "empty",
+        { "param": "Detune",     "widget": "knob" }
+      ]
+    },
+    {
+      "name": "SPACE",
+      "background": "page_space.png",
+      "art": [
+        { "image": "freeze_strip.png", "x": 663, "y": 45, "w": 598, "h": 559, "param": "Freeze", "frames": 2 }
+      ],
+      "controls": [
+        { "param": "Diffuse",  "widget": "knob" },
+        { "param": "Mix",      "widget": "knob" },
+        "empty", "empty",
+        { "param": "Feedback", "widget": "knob" },
+        { "param": "Freeze",   "widget": "switch" },
+        "empty", "empty",
+        { "param": "Tone",     "widget": "knob", "polarity": "bipolar" },
+        { "param": "Output",   "widget": "fader" },
+        "empty", "empty",
+        { "param": "Duck",     "widget": "knob" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+# Build outputs (per plugin project)
+build/
+dist/
+
+# Locally installed toolchain helpers (zig venv, host_sim binary, docker marker)
+.sdk-tools/
+
+# Users' own plugin projects live here; the SDK repo only tracks the placeholder
+plugins/*
+!plugins/.gitkeep
+!plugins/Lanes/
+
+# Python
+__pycache__/
+*.pyc
+
+# OS cruft
+.DS_Store
+Thumbs.db

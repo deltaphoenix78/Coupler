@@ -1,0 +1,70 @@
+{
+  "kit": { "theme": "amber", "accent": "ffe9b44c" },
+  "qlinkGroups": "columns",
+  "style": { "background": "ff0a0e18", "accent": "ffe9b44c", "text": "fff2f0ea", "muted": "ff8d93a6" },
+  "pages": [
+    {
+      "name": "OBJECT",
+      "background": "page_object.png",
+      "art": [
+        { "image": "model_strip.png", "x": 663, "y": 45, "w": 598, "h": 559, "param": "Model", "frames": 7 }
+      ],
+      "controls": [
+        { "param": "Model",      "widget": "knob", "overlay": "menu" },
+        { "param": "Brightness", "widget": "knob" },
+        "empty", "empty",
+        { "param": "Material",   "widget": "knob" },
+        { "param": "Position",   "widget": "knob" },
+        "empty", "empty",
+        { "param": "Decay",      "widget": "knob" },
+        { "param": "Damping",    "widget": "knob" },
+        "empty", "empty",
+        { "param": "Inharmonic", "widget": "knob", "polarity": "bipolar" },
+        { "param": "Partials",   "widget": "knob" },
+        "empty", "empty"
+      ]
+    },
+    {
+      "name": "STRIKE",
+      "background": "page_strike.png",
+      "art": [
+        { "image": "exciter_strip.png", "x": 663, "y": 45, "w": 598, "h": 559, "param": "Exciter", "frames": 4 }
+      ],
+      "controls": [
+        { "param": "Exciter",    "widget": "knob", "overlay": "menu" },
+        { "param": "Vel>Bright", "widget": "knob" },
+        "empty", "empty",
+        { "param": "Hardness",   "widget": "knob" },
+        { "param": "Vel>Level",  "widget": "knob" },
+        "empty", "empty",
+        { "param": "Noise",      "widget": "knob" },
+        "empty", "empty", "empty",
+        { "param": "Exc Time",   "widget": "knob" }
+      ]
+    },
+    {
+      "name": "PLAY",
+      "background": "page_play.png",
+      "art": [
+        { "image": "room_strip.png", "x": 983, "y": 45, "w": 278, "h": 559, "param": "Room Size", "frames": 16 }
+      ],
+      "controls": [
+        { "param": "Coarse",       "widget": "knob", "polarity": "bipolar" },
+        { "param": "Bend Range",   "widget": "knob" },
+        { "param": "Spread",       "widget": "knob" },
+        "empty",
+        { "param": "Fine",         "widget": "knob", "polarity": "bipolar" },
+        { "param": "Wheel>Bright", "widget": "knob" },
+        { "param": "Space",        "widget": "knob" },
+        "empty",
+        { "param": "Pitch Drop",   "widget": "knob" },
+        "empty",
+        { "param": "Room Size",    "widget": "knob" },
+        "empty",
+        { "param": "Drop Time",    "widget": "knob" },
+        "empty",
+        { "param": "Volume",       "widget": "fader" }
+      ]
+    }
+  ]
+}

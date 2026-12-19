@@ -1,0 +1,446 @@
+{
+  "kit": "cyan",
+  "pages": [
+    {
+      "name": "RACK",
+      "controls": [
+        {
+          "param": "A Plugin",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "B Plugin",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "C Plugin",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "D Plugin",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "A Level",
+          "widget": "fader"
+        },
+        {
+          "param": "B Level",
+          "widget": "fader"
+        },
+        {
+          "param": "C Level",
+          "widget": "fader"
+        },
+        {
+          "param": "D Level",
+          "widget": "fader"
+        },
+        {
+          "param": "A Pan",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "B Pan",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "C Pan",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "D Pan",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "A Mute",
+          "widget": "switch"
+        },
+        {
+          "param": "B Mute",
+          "widget": "switch"
+        },
+        {
+          "param": "C Mute",
+          "widget": "switch"
+        },
+        {
+          "param": "D Mute",
+          "widget": "switch"
+        }
+      ]
+    },
+    {
+      "name": "ROUTE",
+      "controls": [
+        {
+          "param": "A MIDI From",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "B MIDI From",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "C MIDI From",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "D MIDI From",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "A Channel",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "B Channel",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "C Channel",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "D Channel",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "A Transpose",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "B Transpose",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "C Transpose",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "D Transpose",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "A Ctl Bank",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "B Ctl Bank",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "C Ctl Bank",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "D Ctl Bank",
+          "widget": "knob",
+          "overlay": "menu"
+        }
+      ]
+    },
+    {
+      "name": "SLOTA",
+      "controls": [
+        {
+          "param": "A Ctl 1",
+          "widget": "knob"
+        },
+        {
+          "param": "A Ctl 2",
+          "widget": "knob"
+        },
+        {
+          "param": "A Ctl 3",
+          "widget": "knob"
+        },
+        {
+          "param": "A Ctl 4",
+          "widget": "knob"
+        },
+        {
+          "param": "A Ctl 5",
+          "widget": "knob"
+        },
+        {
+          "param": "A Ctl 6",
+          "widget": "knob"
+        },
+        {
+          "param": "A Ctl 7",
+          "widget": "knob"
+        },
+        {
+          "param": "A Ctl 8",
+          "widget": "knob"
+        },
+        {
+          "param": "A Ctl 9",
+          "widget": "knob"
+        },
+        {
+          "param": "A Ctl 10",
+          "widget": "knob"
+        },
+        {
+          "param": "A Ctl 11",
+          "widget": "knob"
+        },
+        {
+          "param": "A Ctl 12",
+          "widget": "knob"
+        },
+        {
+          "param": "A Ctl 13",
+          "widget": "knob"
+        },
+        {
+          "param": "A Ctl 14",
+          "widget": "knob"
+        },
+        {
+          "param": "A Ctl 15",
+          "widget": "knob"
+        },
+        {
+          "param": "A Ctl 16",
+          "widget": "knob"
+        }
+      ]
+    },
+    {
+      "name": "SLOTB",
+      "controls": [
+        {
+          "param": "B Ctl 1",
+          "widget": "knob"
+        },
+        {
+          "param": "B Ctl 2",
+          "widget": "knob"
+        },
+        {
+          "param": "B Ctl 3",
+          "widget": "knob"
+        },
+        {
+          "param": "B Ctl 4",
+          "widget": "knob"
+        },
+        {
+          "param": "B Ctl 5",
+          "widget": "knob"
+        },
+        {
+          "param": "B Ctl 6",
+          "widget": "knob"
+        },
+        {
+          "param": "B Ctl 7",
+          "widget": "knob"
+        },
+        {
+          "param": "B Ctl 8",
+          "widget": "knob"
+        },
+        {
+          "param": "B Ctl 9",
+          "widget": "knob"
+        },
+        {
+          "param": "B Ctl 10",
+          "widget": "knob"
+        },
+        {
+          "param": "B Ctl 11",
+          "widget": "knob"
+        },
+        {
+          "param": "B Ctl 12",
+          "widget": "knob"
+        },
+        {
+          "param": "B Ctl 13",
+          "widget": "knob"
+        },
+        {
+          "param": "B Ctl 14",
+          "widget": "knob"
+        },
+        {
+          "param": "B Ctl 15",
+          "widget": "knob"
+        },
+        {
+          "param": "B Ctl 16",
+          "widget": "knob"
+        }
+      ]
+    },
+    {
+      "name": "SLOTC",
+      "controls": [
+        {
+          "param": "C Ctl 1",
+          "widget": "knob"
+        },
+        {
+          "param": "C Ctl 2",
+          "widget": "knob"
+        },
+        {
+          "param": "C Ctl 3",
+          "widget": "knob"
+        },
+        {
+          "param": "C Ctl 4",
+          "widget": "knob"
+        },
+        {
+          "param": "C Ctl 5",
+          "widget": "knob"
+        },
+        {
+          "param": "C Ctl 6",
+          "widget": "knob"
+        },
+        {
+          "param": "C Ctl 7",
+          "widget": "knob"
+        },
+        {
+          "param": "C Ctl 8",
+          "widget": "knob"
+        },
+        {
+          "param": "C Ctl 9",
+          "widget": "knob"
+        },
+        {
+          "param": "C Ctl 10",
+          "widget": "knob"
+        },
+        {
+          "param": "C Ctl 11",
+          "widget": "knob"
+        },
+        {
+          "param": "C Ctl 12",
+          "widget": "knob"
+        },
+        {
+          "param": "C Ctl 13",
+          "widget": "knob"
+        },
+        {
+          "param": "C Ctl 14",
+          "widget": "knob"
+        },
+        {
+          "param": "C Ctl 15",
+          "widget": "knob"
+        },
+        {
+          "param": "C Ctl 16",
+          "widget": "knob"
+        }
+      ]
+    },
+    {
+      "name": "SLOTD",
+      "controls": [
+        {
+          "param": "D Ctl 1",
+          "widget": "knob"
+        },
+        {
+          "param": "D Ctl 2",
+          "widget": "knob"
+        },
+        {
+          "param": "D Ctl 3",
+          "widget": "knob"
+        },
+        {
+          "param": "D Ctl 4",
+          "widget": "knob"
+        },
+        {
+          "param": "D Ctl 5",
+          "widget": "knob"
+        },
+        {
+          "param": "D Ctl 6",
+          "widget": "knob"
+        },
+        {
+          "param": "D Ctl 7",
+          "widget": "knob"
+        },
+        {
+          "param": "D Ctl 8",
+          "widget": "knob"
+        },
+        {
+          "param": "D Ctl 9",
+          "widget": "knob"
+        },
+        {
+          "param": "D Ctl 10",
+          "widget": "knob"
+        },
+        {
+          "param": "D Ctl 11",
+          "widget": "knob"
+        },
+        {
+          "param": "D Ctl 12",
+          "widget": "knob"
+        },
+        {
+          "param": "D Ctl 13",
+          "widget": "knob"
+        },
+        {
+          "param": "D Ctl 14",
+          "widget": "knob"
+        },
+        {
+          "param": "D Ctl 15",
+          "widget": "knob"
+        },
+        {
+          "param": "D Ctl 16",
+          "widget": "knob"
+        }
+      ]
+    }
+  ],
+  "style": {
+    "background": "ff17191c"
+  }
+}

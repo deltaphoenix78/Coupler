@@ -1,0 +1,62 @@
+{
+  "kit": { "theme": "cyan", "accent": "ff9fd4ff" },
+  "qlinkGroups": "columns",
+  "style": { "background": "ff080b14", "accent": "ff9fd4ff", "text": "ffe8eef8", "muted": "ff8a96ac" },
+  "pages": [
+    {
+      "name": "HALL",
+      "background": "page_hall.png",
+      "art": [
+        { "image": "nave_strip.png", "x": 663, "y": 45, "w": 598, "h": 559, "param": "Size", "frames": 8 }
+      ],
+      "controls": [
+        { "param": "Size",      "widget": "knob" },
+        { "param": "Damping",   "widget": "knob" },
+        "empty", "empty",
+        { "param": "Decay",     "widget": "knob" },
+        { "param": "Bass",      "widget": "knob" },
+        "empty", "empty",
+        { "param": "Pre-Delay", "widget": "knob" },
+        { "param": "Lo Cut",    "widget": "knob" },
+        "empty", "empty",
+        { "param": "Diffusion", "widget": "knob" },
+        { "param": "Hi Cut",    "widget": "knob" },
+        "empty", "empty"
+      ]
+    },
+    {
+      "name": "SHIMMER",
+      "background": "page_light.png",
+      "art": [
+        { "image": "rose_strip.png", "x": 663, "y": 45, "w": 598, "h": 559, "param": "Shimmer", "frames": 8 }
+      ],
+      "controls": [
+        { "param": "Shimmer",   "widget": "knob" },
+        { "param": "Freeze",    "widget": "switch" },
+        "empty", "empty",
+        { "param": "Interval",  "widget": "knob", "overlay": "menu" },
+        "empty", "empty", "empty",
+        { "param": "Mod Depth", "widget": "knob" },
+        "empty", "empty", "empty",
+        { "param": "Mod Rate",  "widget": "knob" }
+      ]
+    },
+    {
+      "name": "OUTPUT",
+      "background": "page_out.png",
+      "art": [
+        { "image": "freeze_strip.png", "x": 663, "y": 45, "w": 598, "h": 559, "param": "Freeze", "frames": 2 }
+      ],
+      "controls": [
+        { "param": "Mix",    "widget": "knob" },
+        { "param": "Freeze", "widget": "switch" },
+        "empty", "empty",
+        { "param": "Width",  "widget": "knob" },
+        "empty", "empty", "empty",
+        { "param": "Duck",   "widget": "knob" },
+        "empty", "empty", "empty",
+        { "param": "Output", "widget": "fader" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "name": "Sympathy",
+  "manufacturer": "MPC SDK Examples",
+  "version": "1.0.0",
+  "sdk-version": "1.2",
+  "format": "vst2",
+  "kind": "effect",
+  "uid": "MxSp",
+  "numInputs": 2,
+  "numOutputs": 2,
+  "category": "Effect",
+  "shortName": "Sympathy",
+  "knobs": [
+    {
+      "parameter": 8,
+      "label": "Decay"
+    },
+    {
+      "parameter": 9,
+      "label": "Bright"
+    },
+    {
+      "parameter": 1,
+      "label": "Mix"
+    }
+  ],
+  "shiftKnobs": [
+    {
+      "parameter": 2,
+      "label": "Root"
+    },
+    {
+      "parameter": 4,
+      "label": "Chord"
+    },
+    {
+      "parameter": 7,
+      "label": "Type"
+    }
+  ],
+  "file32": "VST/sympathy-arm32.so",
+  "file64": "VST/sympathy-arm64.so",
+  "description": "A chord resonator: the track rings up to 24 tuned strings set by root, chord and voicing, with gliding chord progressions locked to the tempo.",
+  "author": "MPC SDK Examples",
+  "url": "",
+  "license": "MIT"
+}

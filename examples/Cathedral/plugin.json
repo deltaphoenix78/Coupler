@@ -1,0 +1,47 @@
+{
+  "name": "Cathedral",
+  "manufacturer": "MPC SDK Examples",
+  "version": "1.0.0",
+  "sdk-version": "1.2",
+  "format": "vst2",
+  "kind": "effect",
+  "uid": "MxCt",
+  "numInputs": 2,
+  "numOutputs": 2,
+  "category": "Effect",
+  "shortName": "Cathedral",
+  "knobs": [
+    {
+      "parameter": 5,
+      "label": "Decay"
+    },
+    {
+      "parameter": 11,
+      "label": "Shimmer"
+    },
+    {
+      "parameter": 1,
+      "label": "Mix"
+    }
+  ],
+  "shiftKnobs": [
+    {
+      "parameter": 4,
+      "label": "Size"
+    },
+    {
+      "parameter": 6,
+      "label": "Damping"
+    },
+    {
+      "parameter": 2,
+      "label": "Freeze"
+    }
+  ],
+  "file32": "VST/cathedral-arm32.so",
+  "file64": "VST/cathedral-arm64.so",
+  "description": "A shimmer reverb on an 8-line feedback delay network: halls to endless naves, octave and fifth shimmer, freeze, ducking.",
+  "author": "MPC SDK Examples",
+  "url": "",
+  "license": "MIT"
+}

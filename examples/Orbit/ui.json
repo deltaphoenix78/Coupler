@@ -1,0 +1,396 @@
+{
+  "kit": {
+    "theme": "mpc-red",
+    "accent": "ffff6a4d"
+  },
+  "qlinkGroups": "columns",
+  "style": {
+    "background": "ff07061a",
+    "accent": "ffff6a4d",
+    "text": "ffe8e6f4",
+    "muted": "ff8f8ab0"
+  },
+  "pages": [
+    {
+      "name": "ORBIT",
+      "background": "page_orbit.png",
+      "art": [
+        {
+          "image": "orbit_anim.png",
+          "x": 663,
+          "y": 45,
+          "w": 598,
+          "h": 408,
+          "frames": 12,
+          "animated": true
+        }
+      ],
+      "controls": [
+        {
+          "param": "Rate",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        {
+          "param": "Root",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "Swing",
+          "widget": "knob"
+        },
+        {
+          "param": "Scale",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "Humanize",
+          "widget": "knob"
+        },
+        {
+          "param": "Mutate",
+          "widget": "knob"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "Accent",
+          "widget": "knob"
+        },
+        {
+          "param": "Play",
+          "widget": "knob",
+          "overlay": "menu"
+        }
+      ]
+    },
+    {
+      "name": "RING A",
+      "background": "page_ring_a.png",
+      "art": [
+        {
+          "image": "voice_strip.png",
+          "x": 663,
+          "y": 45,
+          "w": 598,
+          "h": 258,
+          "param": "A Voice",
+          "frames": 6
+        },
+        {
+          "image": "steps_strip.png",
+          "x": 663,
+          "y": 346,
+          "w": 598,
+          "h": 258,
+          "param": "A Steps",
+          "frames": 16
+        }
+      ],
+      "controls": [
+        {
+          "param": "A Steps",
+          "widget": "knob"
+        },
+        {
+          "param": "A Pitch",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "A Hits",
+          "widget": "knob"
+        },
+        {
+          "param": "A Voice",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "A Rotate",
+          "widget": "knob"
+        },
+        {
+          "param": "A Level",
+          "widget": "knob"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "A Chance",
+          "widget": "knob"
+        },
+        {
+          "param": "A Pan",
+          "widget": "knob",
+          "polarity": "bipolar"
+        }
+      ]
+    },
+    {
+      "name": "RING B",
+      "background": "page_ring_b.png",
+      "art": [
+        {
+          "image": "voice_strip.png",
+          "x": 663,
+          "y": 45,
+          "w": 598,
+          "h": 258,
+          "param": "B Voice",
+          "frames": 6
+        },
+        {
+          "image": "steps_strip.png",
+          "x": 663,
+          "y": 346,
+          "w": 598,
+          "h": 258,
+          "param": "B Steps",
+          "frames": 16
+        }
+      ],
+      "controls": [
+        {
+          "param": "B Steps",
+          "widget": "knob"
+        },
+        {
+          "param": "B Pitch",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "B Hits",
+          "widget": "knob"
+        },
+        {
+          "param": "B Voice",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "B Rotate",
+          "widget": "knob"
+        },
+        {
+          "param": "B Level",
+          "widget": "knob"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "B Chance",
+          "widget": "knob"
+        },
+        {
+          "param": "B Pan",
+          "widget": "knob",
+          "polarity": "bipolar"
+        }
+      ]
+    },
+    {
+      "name": "RING C",
+      "background": "page_ring_c.png",
+      "art": [
+        {
+          "image": "voice_strip.png",
+          "x": 663,
+          "y": 45,
+          "w": 598,
+          "h": 258,
+          "param": "C Voice",
+          "frames": 6
+        },
+        {
+          "image": "steps_strip.png",
+          "x": 663,
+          "y": 346,
+          "w": 598,
+          "h": 258,
+          "param": "C Steps",
+          "frames": 16
+        }
+      ],
+      "controls": [
+        {
+          "param": "C Steps",
+          "widget": "knob"
+        },
+        {
+          "param": "C Pitch",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "C Hits",
+          "widget": "knob"
+        },
+        {
+          "param": "C Voice",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "C Rotate",
+          "widget": "knob"
+        },
+        {
+          "param": "C Level",
+          "widget": "knob"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "C Chance",
+          "widget": "knob"
+        },
+        {
+          "param": "C Pan",
+          "widget": "knob",
+          "polarity": "bipolar"
+        }
+      ]
+    },
+    {
+      "name": "RING D",
+      "background": "page_ring_d.png",
+      "art": [
+        {
+          "image": "voice_strip.png",
+          "x": 663,
+          "y": 45,
+          "w": 598,
+          "h": 258,
+          "param": "D Voice",
+          "frames": 6
+        },
+        {
+          "image": "steps_strip.png",
+          "x": 663,
+          "y": 346,
+          "w": 598,
+          "h": 258,
+          "param": "D Steps",
+          "frames": 16
+        }
+      ],
+      "controls": [
+        {
+          "param": "D Steps",
+          "widget": "knob"
+        },
+        {
+          "param": "D Pitch",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "D Hits",
+          "widget": "knob"
+        },
+        {
+          "param": "D Voice",
+          "widget": "knob",
+          "overlay": "menu"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "D Rotate",
+          "widget": "knob"
+        },
+        {
+          "param": "D Level",
+          "widget": "knob"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "D Chance",
+          "widget": "knob"
+        },
+        {
+          "param": "D Pan",
+          "widget": "knob",
+          "polarity": "bipolar"
+        }
+      ]
+    },
+    {
+      "name": "SOUND",
+      "background": "page_sound.png",
+      "art": [
+        {
+          "image": "echo_strip.png",
+          "x": 663,
+          "y": 45,
+          "w": 598,
+          "h": 258,
+          "param": "Echo",
+          "frames": 8
+        },
+        {
+          "image": "space_strip.png",
+          "x": 663,
+          "y": 346,
+          "w": 598,
+          "h": 258,
+          "param": "Space",
+          "frames": 8
+        }
+      ],
+      "controls": [
+        {
+          "param": "Decay",
+          "widget": "knob"
+        },
+        {
+          "param": "Volume",
+          "widget": "fader"
+        },
+        "empty",
+        "empty",
+        {
+          "param": "Brightness",
+          "widget": "knob"
+        },
+        "empty",
+        "empty",
+        "empty",
+        {
+          "param": "Echo",
+          "widget": "knob"
+        },
+        "empty",
+        "empty",
+        "empty",
+        {
+          "param": "Space",
+          "widget": "knob"
+        }
+      ]
+    }
+  ]
+}

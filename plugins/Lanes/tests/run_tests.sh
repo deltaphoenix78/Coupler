@@ -1,0 +1,30 @@
+#!/bin/sh
+# End-to-end test for Lanes on a Linux computer (run from the SDK root):
+#   sh "plugins/Lanes/tests/run_tests.sh"
+# Builds Lanes, Pulse Seq (a VST MIDI-out test sequencer) and the SDK's Simple Synth, puts them in a fake
+# "VST2 Plugins" folder and checks that the sequencer plays the synth through Lanes.
+# With the ALSA headers installed (libasound2-dev) it also builds Port Seq, a sequencer that sends on its own ALSA port
+# like STROBE or Euclid, and runs that test against a small in-process stand-in for the ALSA sequencer (mock_alsa).
+set -e
+SDK=$(pwd); P="$SDK/plugins/Lanes"; D="${TMPDIR:-/tmp}/lanes-drive/VST2 Plugins"
+python3 tools/build.py "$P"
+python3 tools/build.py "$P/tests/PulseSeq" --no-ui
+python3 tools/build.py examples/SimpleSynth
+rm -rf "$D"; mkdir -p "$D"
+add() {
+  name=$(basename "$1"); cp -r "$1" "$D/"; mkdir -p "$D/$name/VST/native"; cp "$2" "$D/$name/VST/native/"
+  python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["file-native"]=sys.argv[2]; json.dump(d,open(p,"w"),indent=2)' \
+    "$D/$name/plugin.json" "VST/native/$(basename "$2")"
+}
+add "$P/build/deltaphoenix78 - VST - Lanes" "$P/build/native/lanes.so"
+add "$P/tests/PulseSeq/build/deltaphoenix78 - VST - Pulse Seq" "$P/tests/PulseSeq/build/native/pulse-seq.so"
+add "$SDK/examples/SimpleSynth/build/MPC SDK Examples - VST - Simple Synth" "$SDK/examples/SimpleSynth/build/native/simple-synth.so"
+if [ -f /usr/include/alsa/asoundlib.h ]; then
+  F="$D/deltaphoenix78 - VST - Port Seq"; mkdir -p "$F/VST/native" "$P/build/mock_alsa"
+  c++ -std=c++17 -O2 -fPIC -shared -fvisibility=hidden -I"$SDK/framework" "$P/tests/PortSeq/src/PortSeq.cpp" -ldl -o "$F/VST/native/port-seq.so"
+  printf '{"name":"Port Seq","manufacturer":"deltaphoenix78","format":"vst2","kind":"instrument","uid":"DpPs","numInputs":0,"numOutputs":2,"file-native":"VST/native/port-seq.so"}' > "$F/plugin.json"
+  c++ -std=c++17 -O1 -fPIC -shared "$P/tests/mock_alsa/mock_alsa.cpp" -o "$P/build/mock_alsa/libasound.so.2"
+  export LD_LIBRARY_PATH="$P/build/mock_alsa${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+c++ -std=c++17 -O1 -I"$SDK/framework" "$P/tests/rack_test.cpp" -ldl -lpthread -o "$P/build/rack_test"
+"$P/build/rack_test" "$D/deltaphoenix78 - VST - Lanes/VST/native/lanes.so"

@@ -1,0 +1,46 @@
+name: Build examples
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Agent skills in sync (.claude/skills is a copy of .agents/skills)
+        shell: bash
+        run: python tools/sync_skills.py --check
+      - name: Build and validate every example
+        shell: bash
+        run: |
+          set -e
+          for p in examples/*/; do
+            echo "=== $p"
+            python tools/build.py "$p"
+          done
+      - name: Desktop builds (cross-compiled for all four platforms) and local install
+        shell: bash
+        run: |
+          set -e
+          python tools/build.py examples/StereoDelay --desktop
+          python tools/mpc_local.py install examples/StereoDelay --folder "$RUNNER_TEMP/vst2" --not-running
+          python tools/mpc_local.py list --folder "$RUNNER_TEMP/vst2"
+      - name: Check the MPC preset files of an example
+        shell: bash
+        run: python tools/presets.py check examples/SimpleSynth
+      - name: Package one example
+        shell: bash
+        run: python tools/package.py examples/StereoDelay
+      - uses: actions/upload-artifact@v4
+        with:
+          name: examples-${{ matrix.os }}
+          path: examples/*/dist/*.zip

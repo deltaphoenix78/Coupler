@@ -1,0 +1,57 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://github.com/pgoodliffe/plugin-vibecode-sdk/schemas/presets.schema.json",
+    "title": "MPC preset list (presets/presets.json)",
+    "description": "The presets of a plugin. tools/presets.py (run by tools/build.py) turns each entry into an MPC preset file, Presets/<number>-<group>-<folder>-<name>.xpl, in the plugin's output folder. The order of the list is the order of the presets. See docs/presets.md.",
+    "type": "object",
+    "required": ["presets"],
+    "properties": {
+        "$schema": {"type": "string"},
+        "comment": {"type": "string"},
+        "presets": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"$ref": "#/definitions/preset"}
+        }
+    },
+    "additionalProperties": false,
+    "definitions": {
+        "preset": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60,
+                    "description": "What the player sees. The MPC splits file names at '-', so a '-' becomes a space. No / \\ : * ? \" < > | and no trailing dot."
+                },
+                "folder": {
+                    "type": "string",
+                    "description": "The folder the preset sits in (the kind of sound: Bass, Pads, ...). Presets with the same folder are shown together."
+                },
+                "group": {
+                    "type": "string",
+                    "description": "A level above the folder (a collection, e.g. Factory). A group needs a folder: the MPC reads 'Number-X-Name' as a folder."
+                },
+                "number": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 99999,
+                    "description": "Sets the order and is the first part of the file name. Default: the previous preset's number plus one (the first is 1). Must increase down the list. Use 0 for an Init preset by convention."
+                },
+                "base": {
+                    "type": "string",
+                    "description": "Start from the values of an EARLIER preset of this name, or of one of the plugin's built-in programs as \"program:<name>\", instead of the parameter defaults."
+                },
+                "values": {
+                    "type": "object",
+                    "description": "Parameter id -> value. Ids are the first argument of floatParam(...) etc. in the code (not the screen name). Numbers are plain values in the parameter's units; switches are true/false; choices are the label (or its number). Parameters not listed keep the value they start from.",
+                    "additionalProperties": {"type": ["number", "boolean", "string"]}
+                },
+                "comment": {"type": "string"}
+            },
+            "additionalProperties": false
+        }
+    }
+}
