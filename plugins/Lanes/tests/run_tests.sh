@@ -19,6 +19,16 @@ add() {
 add "$P/build/deltaphoenix78 - VST - Lanes" "$P/build/native/lanes.so"
 add "$P/tests/PulseSeq/build/deltaphoenix78 - VST - Pulse Seq" "$P/tests/PulseSeq/build/native/pulse-seq.so"
 add "$SDK/examples/SimpleSynth/build/MPC SDK Examples - VST - Simple Synth" "$SDK/examples/SimpleSynth/build/native/simple-synth.so"
+# A second drive (picked up through LANES_PLUGIN_ROOTS, as the MPC's other drives are through /proc/mounts) holding a
+# synth whose name starts lower-case, and a "Plugin Manager" utility on the first drive that must stay out of the list.
+D2="${TMPDIR:-/tmp}/lanes-drive2/VST2 Plugins"; rm -rf "$D2"; mkdir -p "$D2"
+cp -r "$D/MPC SDK Examples - VST - Simple Synth" "$D2/Other - VST - aardvark Synth"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["name"]="aardvark Synth"; json.dump(d,open(p,"w"),indent=2)' \
+  "$D2/Other - VST - aardvark Synth/plugin.json"
+cp -r "$D/deltaphoenix78 - VST - Pulse Seq" "$D/Akai - VST - Plugin Manager"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["name"]="Plugin Manager"; d["category"]="Utility"; json.dump(d,open(p,"w"),indent=2)' \
+  "$D/Akai - VST - Plugin Manager/plugin.json"
+export LANES_PLUGIN_ROOTS="$D2"
 if [ -f /usr/include/alsa/asoundlib.h ]; then
   F="$D/deltaphoenix78 - VST - Port Seq"; mkdir -p "$F/VST/native" "$P/build/mock_alsa"
   c++ -std=c++17 -O2 -fPIC -shared -fvisibility=hidden -I"$SDK/framework" "$P/tests/PortSeq/src/PortSeq.cpp" -ldl -o "$F/VST/native/port-seq.so"

@@ -66,7 +66,7 @@ namespace {
 
 constexpr int kSlots         = 4;
 constexpr int kProxies       = 16;      // controls per slot page
-constexpr int kMaxPlugins    = 63;      // plugin choices (plus "None")
+constexpr int kMaxPlugins    = 500;     // plugins listed in the slot picker
 constexpr int kMaxEvents     = 512;     // MIDI events per slot per block
 constexpr int kChunkFrames   = 1024;    // hosted plugins never see bigger blocks than this
 constexpr int kMaxChannels   = 8;       // hosted outputs we provide buffers for (we mix the first 2)
@@ -162,47 +162,120 @@ const char* binaryKey()
 #endif
 }
 
+// Lower-case copy, for sorting and matching names.
+std::string lowerCopy(std::string t) { for (char& c : t) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a'); return t; }
+
+// Plugins that are tools rather than instruments (they would never play notes in a chain).
+bool isUtility(const std::string& name, const std::string& category)
+{
+    const std::string c = lowerCopy(category), n = lowerCopy(name);
+    if (c == "utility" || c == "utilities" || c == "tool" || c == "tools" || c == "manager") return true;
+    return n.find("plugin manager") != std::string::npos;
+}
+
+// Every "VST2 Plugins" folder the MPC could list plugins from: the one Lanes is in first, then the same folder at the
+// top of every mounted drive (the MPC watches each attached drive's "VST2 Plugins", docs/plugin-folder-format.md).
+std::vector<std::string> pluginRoots(const std::string& ownFolder)
+{
+    std::vector<std::string> roots;
+#if !defined(_WIN32)
+    auto add = [&roots](const std::string& dir)
+    {
+        if (dir.empty()) return;
+        char resolved[4096];
+        const std::string real = realpath(dir.c_str(), resolved) ? std::string(resolved) : std::string();
+        if (real.empty()) return;
+        for (const std::string& r : roots) if (r == real) return;
+        struct stat st;
+        if (stat(real.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) roots.push_back(real);
+    };
+    if (!ownFolder.empty()) add(mpc::detail::parentOf(ownFolder));
+    if (const char* extra = std::getenv("LANES_PLUGIN_ROOTS"))   // tests: more folders, separated by ':'
+    {
+        std::string all = extra, part;
+        for (size_t i = 0; i <= all.size(); ++i)
+            if (i == all.size() || all[i] == ':') { add(part); part.clear(); } else part.push_back(all[i]);
+    }
+    std::string mounts;
+    if (readFile("/proc/mounts", mounts))
+    {
+        size_t pos = 0;
+        while (pos < mounts.size())
+        {
+            size_t eol = mounts.find('\n', pos);
+            if (eol == std::string::npos) eol = mounts.size();
+            const std::string line = mounts.substr(pos, eol - pos);
+            pos = eol + 1;
+            const size_t a = line.find(' ');
+            if (a == std::string::npos) continue;
+            const size_t b = line.find(' ', a + 1);
+            std::string mp = line.substr(a + 1, b == std::string::npos ? std::string::npos : b - a - 1);
+            std::string un;   // /proc/mounts writes a space as \040
+            for (size_t i = 0; i < mp.size(); ++i)
+            {
+                if (mp[i] == '\\' && i + 3 < mp.size() && mp[i + 1] >= '0' && mp[i + 1] <= '7')
+                {
+                    un.push_back((char)((mp[i + 1] - '0') * 64 + (mp[i + 2] - '0') * 8 + (mp[i + 3] - '0')));
+                    i += 3;
+                }
+                else un.push_back(mp[i]);
+            }
+            add((un == "/" ? std::string() : un) + "/VST2 Plugins");
+        }
+    }
+#else
+    (void)ownFolder;
+#endif
+    return roots;
+}
+
 std::vector<PluginEntry> scanPlugins(const std::string& ownFolder)
 {
     std::vector<PluginEntry> list;
 #if !defined(_WIN32)
-    if (ownFolder.empty()) return list;
-    const std::string root = mpc::detail::parentOf(ownFolder);           // ".../VST2 Plugins"
-    const std::string ownName = mpc::detail::baseNameOf(ownFolder);
-    DIR* d = opendir(root.c_str());
-    if (!d) return list;
-    while (dirent* e = readdir(d))
+    for (const std::string& root : pluginRoots(ownFolder))
     {
-        const std::string folder = e->d_name;
-        if (folder.empty() || folder[0] == '.' || folder == ownName) continue;
-        const std::string dir = root + "/" + folder;
-        std::string json;
-        if (!readFile(dir + "/plugin.json", json)) continue;
-        PluginEntry pe;
-        pe.folder = folder;
-        std::string kind, isInst, rel;
-        jsonString(json, "name", pe.name);
-        jsonString(json, "manufacturer", pe.vendor);
-        if (pe.name.empty() || pe.name == "Lanes") continue;   // never host ourselves
-        bool instrument = true;
-        if (jsonString(json, "kind", kind)) instrument = !(kind == "effect" || kind == "Effect" || kind == "EFFECT");
-        if (jsonString(json, "isInstrument", isInst)) instrument = (isInst == "true");
-        if (!instrument) continue;                                   // v1 hosts instruments only
-        if (!jsonString(json, binaryKey(), rel))
+        DIR* d = opendir(root.c_str());
+        if (!d) continue;
+        while (dirent* e = readdir(d))
         {
-            std::string f32, f64;
-            if (jsonString(json, "file32", f32) || jsonString(json, "file64", f64)) continue;
-            if (!jsonString(json, "file", rel)) continue;
+            const std::string folder = e->d_name;
+            if (folder.empty() || folder[0] == '.') continue;
+            const std::string dir = root + "/" + folder;
+            if (dir == ownFolder) continue;
+            std::string json;
+            if (!readFile(dir + "/plugin.json", json)) continue;
+            PluginEntry pe;
+            pe.folder = folder;
+            std::string kind, isInst, rel, category;
+            jsonString(json, "name", pe.name);
+            jsonString(json, "manufacturer", pe.vendor);
+            jsonString(json, "category", category);
+            if (pe.name.empty() || pe.name == "Lanes") continue;          // never host ourselves
+            if (isUtility(pe.name, category)) continue;                   // the Plugin Manager and other tools
+            bool instrument = true;
+            if (jsonString(json, "kind", kind)) instrument = lowerCopy(kind) != "effect";
+            if (jsonString(json, "isInstrument", isInst)) instrument = (isInst == "true");
+            if (!instrument) continue;                                     // sequencers and synths are instruments
+            if (!jsonString(json, binaryKey(), rel))
+            {
+                std::string f32, f64;
+                if (jsonString(json, "file32", f32) || jsonString(json, "file64", f64)) continue;   // not built for this CPU
+                if (!jsonString(json, "file", rel)) continue;
+            }
+            if (rel.empty() || rel[0] == '/' || rel.find("..") != std::string::npos) continue;
+            pe.binary = dir + "/" + rel;
+            struct stat st;
+            if (stat(pe.binary.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+            bool dup = false;                                              // the same plugin on two drives: keep the first
+            for (const PluginEntry& o : list) if (o.folder == pe.folder) { dup = true; break; }
+            if (!dup) list.push_back(pe);
         }
-        if (rel.empty() || rel[0] == '/' || rel.find("..") != std::string::npos) continue;
-        pe.binary = dir + "/" + rel;
-        struct stat st;
-        if (stat(pe.binary.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
-        list.push_back(pe);
+        closedir(d);
     }
-    closedir(d);
-    for (size_t i = 1; i < list.size(); ++i)   // sort by name so the list is stable
-        for (size_t j = i; j > 0 && list[j].name < list[j - 1].name; --j) std::swap(list[j], list[j - 1]);
+    // Alphabetical, ignoring case, so the list is stable and easy to scroll.
+    for (size_t i = 1; i < list.size(); ++i)
+        for (size_t j = i; j > 0 && lowerCopy(list[j].name) < lowerCopy(list[j - 1].name); --j) std::swap(list[j], list[j - 1]);
     if ((int)list.size() > kMaxPlugins) list.resize(kMaxPlugins);
 #else
     (void)ownFolder;
@@ -810,7 +883,7 @@ private:
         info.name         = "Lanes";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC(kUid[0], kUid[1], kUid[2], kUid[3]);
-        info.version      = 1001;
+        info.version      = 1002;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;

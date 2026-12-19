@@ -9,7 +9,7 @@ so you can record it into clips like any other instrument.
 
 ## Using it
 
-1. Copy `deltaphoenix78 - VST - Lanes` into the **same** `VST2 Plugins` folder as the plugins you want to use.
+1. Copy `deltaphoenix78 - VST - Lanes` into a `VST2 Plugins` folder on any drive. Lanes lists the instruments (synths and sequencers) from the `VST2 Plugins` folder of every drive attached when it loads, A to Z.
 2. MPC OS 3.10.1 or later, with Preferences → Enhancements (Beta) → **Enable Enhancements** and **External Plugin
    Support** on.
 3. Load **Lanes** on a plugin track (External Plugins).
@@ -40,7 +40,7 @@ The project saves which plugin is in each slot and that plugin's full state.
   Sequencers that only make their own sound can't drive another plugin.
 - Slots run A→D. MIDI from an earlier slot arrives in the same audio block; from a later slot, one block later.
 - Hosted plugins' own custom touch screens are not shown. Their controls appear as knobs on the slot page.
-- Only plugins in the same `VST2 Plugins` folder (same drive) as Lanes are listed (up to 63).
+- Effects and utilities (such as the Plugin Manager) are not listed. A drive attached after Lanes loads is seen the next time Lanes is loaded. Up to 500 plugins are listed; with many plugins, each one takes a smaller turn of the knob.
 - No effect plugins in slots yet (use the MPC track's insert effects).
 - Standalone MPCs only; the MPC desktop software build doesn't host plugins yet.
 - A crashing hosted plugin crashes the MPC, as it would on its own. Save often.

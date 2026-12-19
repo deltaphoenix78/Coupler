@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cctype>
 #include <cstring>
 #include <dlfcn.h>
 #include <string>
@@ -151,6 +152,14 @@ int main(int argc, char** argv)
         hasPortSeq = has("Port Seq");
         CHECK(menu[0] == "None" && has("Pulse Seq") && has("Simple Synth") && !has("Lanes") && !has("(none here)"),
               "every position of the plugin knob is None or a real plugin (and never Lanes itself)");
+        CHECK(has("aardvark Synth"), "plugins on another drive's VST2 Plugins folder are listed");
+        CHECK(!has("Plugin Manager"), "utilities such as the Plugin Manager are left out");
+        {
+            auto lower = [](std::string t) { for (char& c : t) c = (char)std::tolower((unsigned char)c); return t; };
+            bool sorted = true;
+            for (size_t i = 2; i < menu.size(); ++i) if (lower(menu[i]) < lower(menu[i - 1])) sorted = false;
+            CHECK(sorted && menu.size() > 1 && menu[1] == "aardvark Synth", "the list is A to Z, ignoring case");
+        }
 
         // 2. sequencer -> synth
         CHECK(rack.choose("A Plugin", "Pulse Seq", 63), "load Pulse Seq into slot A");
