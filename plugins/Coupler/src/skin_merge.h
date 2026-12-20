@@ -49,6 +49,7 @@ struct Slot
     int genericPages = 0;
     std::string genericEnable;                // e.g. "IndexedEnabling/0/9/Parameter 5"
     const Value* qlinkBounds = nullptr;       // qlinkBoundsData for every page (Q-Link groups); null: []
+    std::vector<const Value*> pageBounds;     // per page, overrides qlinkBounds where set (a favorite's own groups)
     // Optional: rebind a control to another host parameter. Called for every handle that is exactly "Parameter N"
     // with N one of this slot's proxies, on each page: (source index or -1 for the generic page, page, N - paramBase).
     // Returns the host parameter to bind instead, or -1 to keep the proxy. Coupler binds the controls on a page's
@@ -225,6 +226,13 @@ public:
     int maxParamOf(size_t i) const { return i < src_.size() ? src_[i].maxParam : -1; }
     bool usable(size_t i) const { return i < src_.size() && src_[i].ok; }
     size_t pageCount(size_t i) const { return i < src_.size() ? src_[i].tabs.size() : 0; }
+    // Source i's page k's own Q-Link rectangles (qlinkBoundsData), or null if it has none.
+    const Value* pageBounds(size_t i, size_t k) const
+    {
+        if (i >= src_.size() || k >= src_[i].tabs.size()) return nullptr;
+        const Value* b = src_[i].tabs[k].get("qlinkBoundsData");
+        return (b && b->isArray() && !b->items.empty()) ? b : nullptr;
+    }
     // Function key and sub-tab (0-based) of source i's page k, as its own skin had them.
     void pageKey(size_t i, size_t k, int& fn, int& sub) const
     {
@@ -351,7 +359,8 @@ public:
             tab.add("fnKeyIndex", Value::num(slot.fnKey + k / 8));
             tab.add("fnKeySubIndex", Value::num(k % 8));
             tab.add("componentDefinition", std::move(root));
-            tab.add("qlinkBoundsData", slot.qlinkBounds ? *slot.qlinkBounds : Value::arr());
+            const Value* qb = (size_t)k < slot.pageBounds.size() && slot.pageBounds[(size_t)k] ? slot.pageBounds[(size_t)k] : slot.qlinkBounds;
+            tab.add("qlinkBoundsData", qb ? *qb : Value::arr());
             tabs.push(std::move(tab));
         }
     }

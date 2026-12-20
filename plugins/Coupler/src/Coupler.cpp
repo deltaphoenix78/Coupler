@@ -15,7 +15,7 @@
 //   Each slot's tabs (SEQ 1-8 on F2, SOUND 1-8 on F3) show the loaded plugin's own touch panel when it is one of the
 //   slot's favorites, or 16 knobs per page that follow its parameters otherwise. The MPC reads a skin once per run,
 //   and loading every installed panel froze it, so Coupler builds its skin (TUI.json) from the favorites only, up to
-//   8 per slot and an artwork budget, and a new favorite's panel appears after the next MPC restart. Every hosted
+//   12 per slot and an artwork budget, and a new favorite's panel appears after the next MPC restart. Every hosted
 //   parameter has a stand-in ("proxy") parameter here, 1024 per slot, which the panels are wired to.
 //
 // THREADS (see docs/host-contract.md)
@@ -53,17 +53,17 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.2.1";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.2.2";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 constexpr int kMaxEvents     = 512;     // MIDI events per slot per block
 constexpr int kChunkFrames   = 1024;    // hosted plugins never see bigger blocks than this
 constexpr int kMaxChannels   = 32;      // hosted outputs we give buffers to (we mix the first 2; Sixteen04 has 24)
-constexpr int kMaxFavorites  = 8;       // per slot
-constexpr int kPanelSteps    = kMaxFavorites + 1;   // Panel parameter: 0 = generic knobs, 1..8 = favorite position
+constexpr int kMaxFavorites  = 12;      // per slot (8 until 2.2.2; the 400 MB artwork budget still caps them)
+constexpr int kPanelSteps    = kMaxFavorites + 1;   // Panel parameter: 0 = generic knobs, 1..12 = favorite position
 constexpr int kGenericPages  = 8;       // 16 knobs each
 constexpr int kMaxPages      = 8;       // pages per slot, all on its one function key
-constexpr int kPickerSettleMs = 500;     // load a plugin only once the picker has rested this long (turning stays smooth)
+constexpr int kPickerSettleMs = 750;     // load a plugin only once the picker has rested this long (turning stays smooth)
 constexpr double kArtBudgetMB = 400.0;  // decoded pictures of all favorite panels together
 
 // ----- parameter layout (never reorder once projects exist) -------------------
@@ -89,7 +89,7 @@ const char* const kSlotTab[kSlots] = {"SEQ", "SOUND"};
 
 float dbToGain(float dB) { return dB <= -59.9f ? 0.0f : std::pow(10.0f, dB / 20.0f); }
 
-// Favorites as positions 1..8 per slot ("" = free). The panel at position p is shown while Panel == p.
+// Favorites as positions 1..12 per slot ("" = free). The panel at position p is shown while Panel == p.
 struct Favorites
 {
     std::string at[kSlots][kMaxFavorites + 1];
@@ -116,6 +116,19 @@ Favorites gSessionFavorites;
 // generic knobs, or the favorite panel's controls named in its own Q-Links.json) are bound to the QL parameters too,
 // which makes the MPC highlight them. Coupler routes each QL to whichever proxy the panel on show puts there.
 // target[slot][panel][page][q] = hosted parameter index, or -1. Built with the skin the MPC read this run.
+// The 16 Q-Links in bank order for each Bank Direction (docs/ui-reference.md 8.3; 13 is top left).
+inline const int* bankOrder(const std::string& dir)
+{
+    static const int kColumn[16]   = {13, 9, 5, 1, 14, 10, 6, 2, 15, 11, 7, 3, 16, 12, 8, 4};
+    static const int kColumnUp[16] = {1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15, 4, 8, 12, 16};
+    static const int kRow[16]      = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    static const int kRowDown[16]  = {13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4};
+    if (dir == "ColumnBottomUp") return kColumnUp;
+    if (dir == "Row") return kRow;
+    if (dir == "RowTopDown") return kRowDown;
+    return kColumn;
+}
+
 struct QlTable
 {
     short target[kSlots][kPanelSteps][kMaxPages][16];
@@ -770,7 +783,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2201;
+        info.version      = 2202;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1325,6 +1338,10 @@ private:
             {
                 const size_t i = (size_t)(s * kMaxFavorites + p - 1);
                 if (!sl.stepOf[i]) continue;
+                for (int k = 0; k < kMaxPages && k < (int)m.pageCount(i); ++k)   // the first favorite with a page sets its rectangles
+                    if (sl.pageBounds.size() < (size_t)kMaxPages) sl.pageBounds.assign((size_t)kMaxPages, nullptr);
+                for (int k = 0; k < kMaxPages && k < (int)m.pageCount(i); ++k)
+                    if (!sl.pageBounds[(size_t)k]) sl.pageBounds[(size_t)k] = m.pageBounds(i, (size_t)k);
                 std::string qt;
                 json::Value qv;
                 const bool haveOwn = skin::readText(sources[i].skinDir + "/Q-Links.json", qt) && json::parse(qt, qv);
@@ -1344,12 +1361,20 @@ private:
                         const json::Value* t = e.get("Tab");
                         const json::Value* st2 = e.get("SubTab");
                         if (!t || t->asInt() != fn + 1 || (st2 ? st2->asInt() : 1) != sub + 1) continue;
+                        // Our pages bank by Column; the plugin's may bank by rows (most do: RowTopDown). Put its
+                        // Q-Link at the same place in the bank order, so the knobs group exactly as on its own screen.
+                        const json::Value* bd = e.get("Bank Direction");
+                        const int* from = bankOrder(bd ? bd->text : std::string("Column"));
+                        const int* to = bankOrder("Column");
                         if (const json::Value* ql = e.get("Q-Links"))
                             for (const auto& kv : ql->members)
                             {
                                 const int q = std::atoi(kv.first.c_str() + (kv.first.rfind("Q-Link ", 0) == 0 ? 7 : 0)) - 1;
                                 const long long v = kv.second.asInt(-1);
-                                if (q >= 0 && q < 16 && v >= 0 && v < kProxies) table.target[s][p][k][q] = (short)v;
+                                if (q < 0 || q >= 16 || v < 0 || v >= kProxies) continue;
+                                int j = 0;
+                                while (j < 16 && from[j] != q + 1) ++j;
+                                if (j < 16) table.target[s][p][k][to[j] - 1] = (short)v;
                             }
                         break;
                     }
@@ -1439,7 +1464,7 @@ private:
                 for (int t = 0; t < kSlots; ++t)
                     for (int q = 1; q <= kMaxFavorites; ++q)
                         if (!fav.at[t][q].empty() && counted.insert(fav.at[t][q]).second) mb += artFor(fav.at[t][q]);
-                if (!p) note = "Full (8 favorites)";
+                if (!p) note = "Full (12 favorites)";
                 else if (mb > kArtBudgetMB) note = "Too much artwork";
                 else fav.at[s][p] = folder;
             }

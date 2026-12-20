@@ -271,7 +271,7 @@ int main(int argc, char** argv)
         std::printf("INFO  favorites.txt: %s", favs.c_str());
         std::printf("INFO  Sound Panel says: %s\n", rack.display(kSndPanel).c_str());
         CHECK(favs.find("snd 1 MPC SDK Examples - VST - Simple Synth") != std::string::npos, "Favorite adds the synth to favorites.txt");
-        CHECK(tui.find("\"s1p8:") != std::string::npos && tui.find("IndexedEnabling/1/9/Parameter 10") != std::string::npos,
+        CHECK(tui.find("\"s1p12:") != std::string::npos && tui.find("IndexedEnabling/1/13/Parameter 10") != std::string::npos,
               "its panel is built into Coupler's skin, shown at Sound Panel position 1");
         CHECK(rack.display(kSndPanel) == "Own panel after restart", "and the status says it shows after a restart");
         // 4b. the Sound Preset knob steps through the synth's own presets
