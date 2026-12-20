@@ -53,7 +53,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.4.4";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.4.5";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -389,15 +389,23 @@ public:
         framesSinceDisplayUpdate_ += n;
         if (framesSinceDisplayUpdate_ >= 2205)
         {
-            for (int w = 0; w < kAutomateWords; ++w)
+            // At most kNotifyBudget a time, the rest next time: a sequencer whose display values move all the time
+            // (πClideaN's playhead, lane flashes, LFO traces) made one burst of hundreds of calls into the MPC from
+            // the audio thread every 50 ms, a recurring click (2.4.5).
+            int budget = kNotifyBudget;
+            for (int i = 0; i < kAutomateWords && budget > 0; ++i)
             {
+                const int w = (notifyCursor_ + i) % kAutomateWords;
                 uint32_t m = automatePending_[w].exchange(0, std::memory_order_acq_rel);
-                while (m)
+                while (m && budget > 0)
                 {
                     const int b = __builtin_ctz(m);
                     m &= m - 1;
                     notifyHostParameterChanged(w * 32 + b);
+                    --budget;
                 }
+                if (m) { automatePending_[w].fetch_or(m, std::memory_order_acq_rel); notifyCursor_ = w; }
+                else notifyCursor_ = (w + 1) % kAutomateWords;
             }
             if (displayUpdatePending_.exchange(false, std::memory_order_acq_rel)) requestDisplayUpdate();
             framesSinceDisplayUpdate_ = 0;
@@ -684,7 +692,7 @@ public:
                 return 0;
             case audioMasterUpdateDisplay:
                 // Names or texts changed: re-read everything on the worker, then ask the MPC to redraw.
-                if (h) slots_[h->slot].configDirty.store(true, std::memory_order_release);
+                if (h) slots_[h->slot].namesDirty.store(true, std::memory_order_release);   // the worker re-reads, at most 4x a second
                 return 1;
             case audioMasterGetSampleRate: return (VstIntPtr)sr_.load();
             case audioMasterGetBlockSize: return block_.load();
@@ -727,6 +735,8 @@ private:
         int presetFileIndex = 0;                 // the .xpl last loaded (uiMutex_)
         std::atomic<uint32_t> proxyDirty[kProxyTotal / 32] = {};
         std::atomic<bool> proxySyncing{false};
+        std::atomic<bool> namesDirty{false};     // the hosted plugin said its names/texts changed (updateDisplay)
+        long long namesReadAt = 0;               // worker: last refreshProxies for namesDirty
         std::atomic<int> favoriteWanted{-1};     // the user tapped Favorite: 1 add, 0 remove
         std::atomic<bool> panelTouched{false};   // the user turned the (read-only) Panel status
         std::vector<std::string> proxyName = std::vector<std::string>(kProxyTotal);   // uiMutex_
@@ -925,7 +935,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2404;
+        info.version      = 2405;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1852,6 +1862,18 @@ private:
                     std::lock_guard<std::mutex> loadLock(loaderMutex_);
                     applyPreset(s);
                 }
+                // updateDisplay: some plugins send it all the time (πClideaN while playing); re-reading 1000+ names
+                // and values each time kept the worker busy inside the plugin, so at most every 250 ms (2.4.5)
+                if (!sl.configDirty.load(std::memory_order_acquire) && sl.namesDirty.load(std::memory_order_acquire) &&
+                    nowMs() - sl.namesReadAt >= 250)
+                {
+                    sl.namesDirty.store(false, std::memory_order_release);
+                    sl.namesReadAt = nowMs();
+                    std::lock_guard<std::mutex> loadLock(loaderMutex_);
+                    refreshProxies(s);
+                    any = true;
+                    continue;
+                }
                 if (!sl.configDirty.exchange(false, std::memory_order_acq_rel)) continue;
                 std::lock_guard<std::mutex> loadLock(loaderMutex_);
                 const int want = pluginIndexOf(s, getNormalised(slotParam(s, spPlugin)));
@@ -1905,6 +1927,8 @@ private:
     int lastListeners_ = -2;   // worker thread
     std::atomic<bool> displayUpdatePending_{false};
     std::atomic<uint32_t> automatePending_[kAutomateWords] = {};
+    static constexpr int kNotifyBudget = 48;   // host notifications per 50 ms (audio thread)
+    int notifyCursor_ = 0;                     // audio thread
     int framesSinceDisplayUpdate_ = 1 << 20;
     static thread_local Hosted* constructing_;
 };
