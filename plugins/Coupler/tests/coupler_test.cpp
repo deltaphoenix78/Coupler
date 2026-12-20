@@ -203,7 +203,7 @@ int main(int argc, char** argv)
     bool hasPortSeq = false;
     {
         Rack rack(lib);
-        CHECK(rack.numParams == 12 + 2048 + 2 + 256 + 1 + 4, "parameter count %d", rack.numParams);
+        CHECK(rack.numParams == 12 + 2048 + 2 + 256 + 1 + 4 + 1536, "parameter count %d", rack.numParams);
         // 1. the plugin menu
         std::vector<std::string> menu;
         std::string all;

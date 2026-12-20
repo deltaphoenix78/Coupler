@@ -53,9 +53,14 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.4.0";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.4.1";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
+// 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
+// Cadenza 1378, MPC CHORD TRACK 2 2554). None for the Sound Source yet: the MPC wants < 4096 parameters in all.
+constexpr int kSeqExtra      = 1536;
+constexpr int kProxyTotal    = kProxies + kSeqExtra;   // the most proxy numbers a slot has (array sizes)
+inline int proxyTotal(int s) { return s == 0 ? kProxies + kSeqExtra : kProxies; }
 constexpr int kMaxEvents     = 512;     // MIDI events per slot per block
 constexpr int kChunkFrames   = 1024;    // hosted plugins never see bigger blocks than this
 constexpr int kMaxChannels   = 32;      // hosted outputs we give buffers to (we mix the first 2; Sixteen04 has 24)
@@ -63,7 +68,9 @@ constexpr int kMaxFavorites  = 12;      // per slot (8 until 2.2.2; the 400 MB a
 constexpr int kMaxChoices    = kMaxFavorites + 1;   // Favorites Only: the favorites + the loaded plugin
 constexpr int kPanelSteps    = kMaxFavorites + 1;   // Panel parameter: 0 = generic knobs, 1..12 = favorite position
 constexpr int kGenericPages  = 8;       // 16 knobs each
-constexpr int kMaxPages      = 8;       // pages per slot, all on its one function key
+constexpr int kMaxPages      = 8;       // pages per slot on its own function key (these have Q-Link parameters)
+constexpr int kMaxAllPages   = 16;      // 2.4.1: a favorite's pages 9-16 go on F5 (Sequencer) / F6 (Sound Source)
+constexpr int kMaxTabs       = 32;      // the MPC's limit for one skin
 constexpr int kPickerSettleMs = 2000;     // load a plugin only once the picker has rested this long (turning stays smooth)
 constexpr double kArtBudgetMB = 400.0;  // decoded pictures of all favorite panels together
 
@@ -82,11 +89,25 @@ enum : int
     kFavOnlyBase,                                   // 2.4: "Seq Favorites Only", "Sound Favorites Only"
     kSendSeq = kFavOnlyBase + kSlots,               // 2.4: "Send Seq to MPC" (Coupler Seq Out; Record sends anyway)
     kSeqOutStatus,                                  // 2.4: set by Coupler: is the MPC listening to Coupler Seq Out?
-    kNumParams
+    kExtraBase,                                     // 2.4.1: proxies 1024..1791 of each slot
+    kNumParams = kExtraBase + kSeqExtra
 };
 enum ClipMode : int { cmLive = 0, cmRecord, cmPlay };
 inline int slotParam(int slot, int which) { return kSlotBase + slot * kParamsPerSlot + which; }
-inline int proxyParam(int slot, int k) { return kProxyBase + slot * kProxies + k; }
+inline int proxyParam(int slot, int k)
+{
+    if (k < 0 || k >= proxyTotal(slot)) return -1;
+    return k < kProxies ? kProxyBase + slot * kProxies + k : kExtraBase + (k - kProxies);
+}
+// host parameter -> slot and proxy number; false if it is not a proxy
+inline bool proxyAt(int index, int& s, int& k)
+{
+    if (index >= kProxyBase && index < kProxyBase + kSlots * kProxies)
+    { s = (index - kProxyBase) / kProxies; k = (index - kProxyBase) % kProxies; return true; }
+    if (index >= kExtraBase && index < kExtraBase + kSeqExtra) { s = 0; k = kProxies + (index - kExtraBase); return true; }
+    return false;
+}
+static_assert(kNumParams <= 4096, "the MPC addresses plugin parameters 0..4095");
 
 const char* const kSlotName[kSlots] = {"Sequencer", "Sound Source"};
 const char* const kSlotShort[kSlots] = {"Seq", "Sound"};
@@ -142,6 +163,9 @@ struct QlTable
 };
 std::atomic<bool> gSessionQlKnown{false};   // set once, under gSessionMutex
 QlTable gSessionQl;             // written once, before gSessionQlKnown is set; read without a lock after that
+// 2.4.1: favorite p of slot s whose panel uses parameters past the proxies gets them packed: proxy k stands for
+// plugin parameter gSessionMap[s][p][k]. Empty: proxy k is parameter k. Same lifetime as gSessionQl.
+std::vector<int> gSessionMap[kSlots][kPanelSteps];
 
 } // namespace
 
@@ -159,6 +183,8 @@ struct Hosted
     AEffect* fx = nullptr;
     int numOutputs = 0;
     int numInputs = 0;
+    std::vector<int> toParam;     // proxy k -> plugin parameter (-1: none); fixed once loaded
+    std::vector<int> toProxy;     // plugin parameter -> proxy k (-1: none)
 
     std::vector<float> storage;   // kMaxChannels outputs + kMaxChannels silent inputs
     float* outs[kMaxChannels] = {};
@@ -220,6 +246,10 @@ public:
         addParam(mpc::boolParam("snd_fav_only", "Sound Favorites Only", false));
         addParam(mpc::boolParam("send_seq", "Send Seq to MPC", false));
         addParam(mpc::floatParam("seq_out_status", "Seq Out", 0.0f, 1.0f, 0.0f, "", 3));   // set by Coupler
+        // 2.4.1, appended: the Sequencer's proxies 1025..2560 (big panels such as πClideaN's)
+        for (int k = kProxies; k < proxyTotal(0); ++k)
+            addParam(mpc::floatParam(("seq_p" + std::to_string(k + 1)).c_str(), ("Seq P" + std::to_string(k + 1)).c_str(),
+                                     0.0f, 1.0f, 0.0f, "", 3));
 
         own_ = mpc::pluginFolder();
         plugins_ = scanPlugins(own_);
@@ -311,8 +341,7 @@ public:
             Slot& sl = slots_[s];
             Hosted* h = sl.active.load(std::memory_order_acquire);
             if (!h || sl.proxySyncing.load(std::memory_order_acquire)) continue;
-            const int np = h->fx->numParams < kProxies ? h->fx->numParams : kProxies;
-            for (int w = 0; w < kProxies / 32; ++w)
+            for (int w = 0; w < kProxyTotal / 32; ++w)
             {
                 uint32_t m = sl.proxyDirty[w].exchange(0, std::memory_order_acq_rel);
                 while (m)
@@ -320,7 +349,8 @@ public:
                     const int b = __builtin_ctz(m);
                     m &= m - 1;
                     const int k = w * 32 + b;
-                    if (k < np) h->fx->setParameter(h->fx, k, getNormalised(proxyParam(s, k)));
+                    const int t = k < (int)h->toParam.size() ? h->toParam[(size_t)k] : -1;
+                    if (t >= 0) h->fx->setParameter(h->fx, t, getNormalised(proxyParam(s, k)));
                 }
             }
         }
@@ -401,9 +431,8 @@ public:
             const int s = index - kPresetBase;
             if (!restoring_.load() && nowMs() - bornAt_ > 3000) slots_[s].presetWanted.store(true, std::memory_order_release);
         }
-        else if (index >= kProxyBase && index < kPresetBase)
+        else if (int s = 0, k = 0; proxyAt(index, s, k))
         {
-            const int s = (index - kProxyBase) / kProxies, k = (index - kProxyBase) % kProxies;
             slots_[s].proxyDirty[k / 32].fetch_or(1u << (k % 32), std::memory_order_acq_rel);
             mirrorQl(s, k);
         }
@@ -438,8 +467,8 @@ public:
             out = t >= 0 ? slots_[s].proxyName[(size_t)t] : std::string();   // empty: a generic knob with nothing hides
             return true;
         }
-        if (index < kProxyBase || index >= kPresetBase) return false;
-        const int s = (index - kProxyBase) / kProxies, k = (index - kProxyBase) % kProxies;
+        int s = 0, k = 0;
+        if (!proxyAt(index, s, k)) return false;
         std::lock_guard<std::mutex> lk(uiMutex_);
         if (!slots_[s].ui) return false;   // empty slot: the static name ("Seq P1"); its knobs are hidden anyway
         out = slots_[s].proxyName[(size_t)k];
@@ -462,14 +491,15 @@ public:
             out = t >= 0 ? innerText(t, effGetParamLabel) : std::string();
             return true;
         }
-        if (index < kProxyBase || index >= kPresetBase) return false;
+        int s = 0, k = 0;
+        if (!proxyAt(index, s, k)) return false;
         out = innerText(index, effGetParamLabel);
         return true;
     }
 
     bool formatValue(int index, float plainValue, std::string& out) override
     {
-        if (index >= kProxyBase && index < kPresetBase) { out = innerText(index, effGetParamDisplay); return true; }
+        if (int s = 0, k = 0; proxyAt(index, s, k)) { out = innerText(index, effGetParamDisplay); return true; }
         if (index >= kPresetBase && index < kQlBase) { out = presetText(index - kPresetBase, plainValue); return true; }
         if (index == kSeqOutStatus)
         {
@@ -634,14 +664,15 @@ public:
             case audioMasterAutomate:
                 // The plugin moved one of its own values (a preset load, a lit tile, a readout): mirror it on the
                 // proxy and tell the MPC from process(), so the panel follows.
-                if (h && index >= 0 && index < kProxies && h == slots_[h->slot].ui)
+                if (h && index >= 0 && index < (int)h->toProxy.size() && h->toProxy[(size_t)index] >= 0 && h == slots_[h->slot].ui)
                 {
-                    const int pi = proxyParam(h->slot, index);
+                    const int k = h->toProxy[(size_t)index];
+                    const int pi = proxyParam(h->slot, k);
                     tlQuiet_ = true;
                     setNormalised(pi, opt);
                     tlQuiet_ = false;
                     markAutomate(pi);
-                    mirrorQl(h->slot, index);
+                    mirrorQl(h->slot, k);
                 }
                 return 0;
             case audioMasterUpdateDisplay:
@@ -687,11 +718,11 @@ private:
         std::atomic<bool> presetWanted{false};   // the user turned the Preset knob
         std::vector<xpl::Entry> presetFiles;     // the loaded plugin's .xpl presets, if it has no programs (uiMutex_)
         int presetFileIndex = 0;                 // the .xpl last loaded (uiMutex_)
-        std::atomic<uint32_t> proxyDirty[kProxies / 32] = {};
+        std::atomic<uint32_t> proxyDirty[kProxyTotal / 32] = {};
         std::atomic<bool> proxySyncing{false};
         std::atomic<int> favoriteWanted{-1};     // the user tapped Favorite: 1 add, 0 remove
         std::atomic<bool> panelTouched{false};   // the user turned the (read-only) Panel status
-        std::vector<std::string> proxyName = std::vector<std::string>(kProxies);   // uiMutex_
+        std::vector<std::string> proxyName = std::vector<std::string>(kProxyTotal);   // uiMutex_
         std::string favoriteText = "-";          // uiMutex_
         std::string favoriteNote;                // why the last tap did nothing (uiMutex_)
 
@@ -869,12 +900,14 @@ private:
 
     std::string innerText(int index, int opcode)
     {
-        const int s = (index - kProxyBase) / kProxies, k = (index - kProxyBase) % kProxies;
+        int s = 0, k = 0;
+        if (!proxyAt(index, s, k)) return std::string();
         std::lock_guard<std::mutex> lk(uiMutex_);
         Hosted* h = slots_[s].ui;
-        if (!h || k >= h->fx->numParams) return std::string();
+        const int t = h && k < (int)h->toParam.size() ? h->toParam[(size_t)k] : -1;
+        if (t < 0) return std::string();
         char buf[256] = {0};
-        h->fx->dispatcher(h->fx, opcode, k, 0, buf, 0.0f);
+        h->fx->dispatcher(h->fx, opcode, t, 0, buf, 0.0f);
         buf[63] = 0;
         return std::string(buf);
     }
@@ -885,7 +918,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2400;
+        info.version      = 2401;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -937,8 +970,31 @@ private:
         }
         fx->dispatcher(fx, effOpen, 0, 0, nullptr, 0.0f);
         configure(h, false);
+        mapProxies(h, pe.folder);
         return h;
 #endif
+    }
+
+    // Which proxy stands for which of h's parameters: the packed list its panel was built with, if it is a
+    // favorite shown this MPC run and needed one, else parameter k on proxy k.
+    void mapProxies(Hosted* h, const std::string& folder)
+    {
+        const int np = h->fx->numParams < 0 ? 0 : h->fx->numParams;
+        int p = 0;
+        {
+            std::lock_guard<std::mutex> lk(gSessionMutex);
+            if (gSessionKnown) p = gSessionFavorites.find(h->slot, folder);
+        }
+        const std::vector<int>* packed = (p > 0 && gSessionQlKnown && !gSessionMap[h->slot][p].empty()) ? &gSessionMap[h->slot][p] : nullptr;
+        h->toParam.assign((size_t)proxyTotal(h->slot), -1);
+        h->toProxy.assign((size_t)np, -1);
+        for (int k = 0; k < proxyTotal(h->slot); ++k)
+        {
+            const int t = packed ? (k < (int)packed->size() ? (*packed)[(size_t)k] : -1) : k;
+            if (t < 0 || t >= np) continue;
+            h->toParam[(size_t)k] = t;
+            h->toProxy[(size_t)t] = k;
+        }
     }
 
     void configure(Hosted* h, bool again)
@@ -991,19 +1047,21 @@ private:
         Hosted* h;
         { std::lock_guard<std::mutex> lk(uiMutex_); h = sl.ui; }
         sl.proxySyncing.store(true, std::memory_order_release);
-        const int np = h ? (h->fx->numParams < kProxies ? h->fx->numParams : kProxies) : 0;
-        std::vector<std::string> names((size_t)kProxies);   // empty: the generic knob for it hides (HideOnInvalidName)
-        std::vector<float> values((size_t)kProxies, 0.0f);
-        for (int k = 0; k < np; ++k)
+        std::vector<std::string> names((size_t)kProxyTotal);   // empty: the generic knob for it hides (HideOnInvalidName)
+        std::vector<float> values((size_t)kProxyTotal, 0.0f);
+        const int nk = h ? (int)h->toParam.size() : 0;
+        for (int k = 0; k < nk; ++k)
         {
+            const int t = h->toParam[(size_t)k];
+            if (t < 0) continue;
             char buf[256] = {0};
-            h->fx->dispatcher(h->fx, effGetParamName, k, 0, buf, 0.0f);
+            h->fx->dispatcher(h->fx, effGetParamName, t, 0, buf, 0.0f);
             buf[63] = 0;
-            names[(size_t)k] = buf[0] ? buf : ("P" + std::to_string(k + 1));
-            values[(size_t)k] = h->fx->getParameter(h->fx, k);
+            names[(size_t)k] = buf[0] ? buf : ("P" + std::to_string(t + 1));
+            values[(size_t)k] = h->fx->getParameter(h->fx, t);
         }
         { std::lock_guard<std::mutex> lk(uiMutex_); sl.proxyName.swap(names); }
-        for (int k = 0; k < kProxies; ++k)
+        for (int k = 0; k < proxyTotal(s); ++k)
         {
             const int pi = proxyParam(s, k);
             if (std::fabs(getNormalised(pi) - values[(size_t)k]) > 1e-6f)
@@ -1061,7 +1119,7 @@ private:
         if (!gSessionQlKnown) return -1;
         const int p = panelOf(getNormalised(slotParam(s, spPanel)));
         const int t = gSessionQl.target[s][p][k][q];
-        return t < kProxies ? t : -1;
+        return t < proxyTotal(s) ? t : -1;
     }
     int qlProxy(int index) const   // the proxy parameter a QL parameter stands for, or -1
     {
@@ -1436,6 +1494,24 @@ private:
                 if (q >= 0 && q < 16 && v >= 0 && v < 16) genQ[q] = (int)v;
             }
         QlTable table;
+        std::vector<int> maps[kSlots][kPanelSteps];
+        // 2.4.1: favorites with more than 8 pages get pages 9-16 on F5 (Sequencer) and F6 (Sound Source), as far
+        // as the MPC's 32 tabs allow (RACK, 8 + 8 slot pages and SETUP come first).
+        int overflow[kSlots] = {0, 0};
+        {
+            int room = kMaxTabs - 1 - kSlots * kMaxPages - (int)laterTabs.size();
+            for (int s = 0; s < kSlots; ++s)
+            {
+                int most = 0;
+                for (int p = 1; p <= kMaxFavorites; ++p)
+                {
+                    const size_t i = (size_t)(s * kMaxFavorites + p - 1);
+                    if (m.usable(i)) most = std::max(most, (int)m.pageCount(i));
+                }
+                overflow[s] = std::max(0, std::min({most - kMaxPages, kMaxAllPages - kMaxPages, room}));
+                room -= overflow[s];
+            }
+        }
         for (int s = 0; s < kSlots; ++s)
         {
             skin::Slot sl;
@@ -1449,10 +1525,11 @@ private:
                 const size_t i = (size_t)(s * kMaxFavorites + p - 1);
                 if (m.usable(i)) { sl.stepOf[i] = p; pages = std::max(pages, (int)m.pageCount(i)); }
             }
-            pages = std::min(pages, kMaxPages);
+            pages = std::min(pages, kMaxPages + overflow[s]);
             sl.paramBase = proxyParam(s, 0);
             sl.paramCount = kProxies;
             sl.fnKey = 1 + s;   // Sequencer F2, Sound Source F3 (8 pages each: press again for the next)
+            sl.overflowFnKey = 4 + s;   // pages 9-16: Sequencer F5, Sound Source F6 (after SETUP on F4)
             // Q-Link targets. Each page banks the way the first favorite on it does (its own Bank Direction and
             // rectangles, unchanged, so the knobs and outlines behave as on that plugin's own screen); other
             // favorites and the generic knobs are put at the same place in that bank order.
@@ -1463,7 +1540,7 @@ private:
             std::string pageDir[kMaxPages];
             bool pageHasFav[kMaxPages] = {};
             for (int k = 0; k < kMaxPages; ++k) pageDir[k] = "Column";
-            sl.pageBounds.assign((size_t)kMaxPages, nullptr);
+            sl.pageBounds.assign((size_t)kMaxAllPages, nullptr);
             for (int p = 1; p <= kMaxFavorites; ++p)
             {
                 const size_t i = (size_t)(s * kMaxFavorites + p - 1);
@@ -1497,6 +1574,42 @@ private:
                     }
                 }
             }
+            // 2.4.1: a favorite whose panel uses parameters past the last proxy gets the ones it uses packed onto
+            // the proxies, in order (πClideaN: 1119 parameters up to 4095). Others keep parameter k on proxy k.
+            std::vector<std::vector<int>> packed((size_t)kPanelSteps);
+            for (int p = 1; p <= kMaxFavorites; ++p)
+            {
+                const size_t i = (size_t)(s * kMaxFavorites + p - 1);
+                if (!sl.stepOf[i]) continue;
+                std::set<int> used = m.paramsOf(i);
+                if (const json::Value* sm = qFiles[(size_t)p].get("Screen Mode Q-Links"))
+                    if (const json::Value* mp = sm->get("map"))
+                        for (const json::Value& e : mp->items)
+                            if (const json::Value* ql = e.get("Q-Links"))
+                                for (const auto& kv : ql->members)
+                                    if (kv.second.asInt(-1) >= 0 && kv.second.asInt(-1) < 1000000) used.insert((int)kv.second.asInt(-1));
+                if (used.empty() || *used.rbegin() < proxyTotal(s)) continue;
+                packed[(size_t)p].assign(used.begin(), used.end());
+                if ((int)packed[(size_t)p].size() > proxyTotal(s))
+                {
+                    mpc::log("Coupler: %s's panel uses %d parameters; only the first %d work", sources[i].name.c_str(),
+                             (int)packed[(size_t)p].size(), proxyTotal(s));
+                    packed[(size_t)p].resize((size_t)proxyTotal(s));
+                }
+            }
+            // plugin parameter n of favorite p -> proxy number, or -1
+            auto proxyFor = [&packed, s](int p, int n) -> int {
+                const std::vector<int>& v = packed[(size_t)p];
+                if (v.empty()) return n >= 0 && n < proxyTotal(s) ? n : -1;
+                const auto it = std::lower_bound(v.begin(), v.end(), n);
+                return it != v.end() && *it == n ? (int)(it - v.begin()) : -1;
+            };
+            sl.hostParam = [&sl, &proxyFor, s](int src, int n) -> int {
+                const int p = src >= 0 && src < (int)sl.stepOf.size() ? sl.stepOf[(size_t)src] : 0;
+                const int k = proxyFor(p, n);
+                return k >= 0 ? proxyParam(s, k) : -1;
+            };
+            sl.proxyOf = [s](int host) -> int { int ss = 0, k = 0; return proxyAt(host, ss, k) && ss == s ? k : -1; };
             auto place = [](const std::string& fromDir, const std::string& toDir, int q) {   // 0-based q -> 0-based q
                 const int* from = bankOrder(fromDir);
                 const int* to = bankOrder(toDir);
@@ -1515,7 +1628,7 @@ private:
                     const PageMap& pm = fav[(size_t)p][(size_t)k];
                     if (!ownMap[(size_t)p])   // no Q-Links.json: the MPC maps parameters in order, 16 a page
                     {
-                        for (int q = 0; q < 16; ++q) table.target[s][p][k][place("Column", pageDir[k], q)] = (short)(k * 16 + q);
+                        for (int q = 0; q < 16; ++q) table.target[s][p][k][place("Column", pageDir[k], q)] = (short)proxyFor(p, k * 16 + q);
                         continue;
                     }
                     if (!pm.q) continue;
@@ -1523,9 +1636,50 @@ private:
                     {
                         const int q = std::atoi(kv.first.c_str() + (kv.first.rfind("Q-Link ", 0) == 0 ? 7 : 0)) - 1;
                         const long long v = kv.second.asInt(-1);
-                        if (q < 0 || q >= 16 || v < 0 || v >= kProxies) continue;
-                        table.target[s][p][k][place(pm.dir, pageDir[k], q)] = (short)v;
+                        if (q < 0 || q >= 16 || v < 0 || v >= 1000000) continue;
+                        const int pk = proxyFor(p, (int)v);
+                        if (pk >= 0) table.target[s][p][k][place(pm.dir, pageDir[k], q)] = (short)pk;
                     }
+                }
+            }
+            // Pages 9-16 (F5/F6) have no QL parameters: their Q-Links point straight at the proxies of the first
+            // favorite with that page, banked and outlined as on its own screen.
+            struct Overflow { std::string dir = "Column"; int target[16]; };
+            std::vector<Overflow> over((size_t)std::max(0, pages - kMaxPages));
+            for (int k = kMaxPages; k < pages; ++k)
+            {
+                Overflow& o = over[(size_t)(k - kMaxPages)];
+                for (int& x : o.target) x = -1;
+                for (int p = 1; p <= kMaxFavorites; ++p)
+                {
+                    const size_t i = (size_t)(s * kMaxFavorites + p - 1);
+                    if (!sl.stepOf[i] || k >= (int)m.pageCount(i)) continue;
+                    sl.pageBounds[(size_t)k] = m.pageBounds(i, (size_t)k);
+                    int fn = 0, sub = 0;
+                    m.pageKey(i, (size_t)k, fn, sub);
+                    const json::Value* map = nullptr;
+                    if (const json::Value* sm = qFiles[(size_t)p].get("Screen Mode Q-Links")) map = sm->get("map");
+                    if (!map)
+                        for (int q = 0; q < 16; ++q) { const int pk = proxyFor(p, k * 16 + q); o.target[q] = pk >= 0 ? proxyParam(s, pk) : -1; }
+                    else
+                        for (const json::Value& e : map->items)
+                        {
+                            const json::Value* tb = e.get("Tab");
+                            const json::Value* st2 = e.get("SubTab");
+                            if (!tb || tb->asInt() != fn + 1 || (st2 ? st2->asInt() : 1) != sub + 1) continue;
+                            if (const json::Value* bd = e.get("Bank Direction")) o.dir = bd->text;
+                            if (const json::Value* ql = e.get("Q-Links"))
+                                for (const auto& kv : ql->members)
+                                {
+                                    const int q = std::atoi(kv.first.c_str() + (kv.first.rfind("Q-Link ", 0) == 0 ? 7 : 0)) - 1;
+                                    const long long v = kv.second.asInt(-1);
+                                    if (q < 0 || q >= 16 || v < 0 || v >= 1000000) continue;
+                                    const int pk = proxyFor(p, (int)v);
+                                    o.target[q] = pk >= 0 ? proxyParam(s, pk) : -1;
+                                }
+                            break;
+                        }
+                    break;   // the first favorite with this page
                 }
             }
             // Bind the controls on each page's Q-Links to that page's QL parameters, so the MPC outlines and
@@ -1552,9 +1706,10 @@ private:
                                    "|NonZero/Parameter " + std::to_string(slotParam(s, spPlugin));   // nothing while the slot is empty
             }
             m.addSlot(sl, s, pages, st);
+            for (int p = 0; p < kPanelSteps; ++p) maps[s][p] = packed[(size_t)p];
             // Q-Links: knob q of page k is always QL(s, k, q); Coupler points it at the panel on show
             if (qMap && genericQ.isObject())
-                for (int k = 0; k < pages; ++k)
+                for (int k = 0; k < pages && k < kMaxPages; ++k)
                 {
                     json::Value e = genericQ;
                     if (json::Value* t = e.get("Tab")) t->text = std::to_string(2 + s);
@@ -1568,11 +1723,33 @@ private:
                         }
                     qMap->push(std::move(e));
                 }
+            if (qMap && genericQ.isObject())
+                for (int k = kMaxPages; k < pages; ++k)
+                {
+                    const Overflow& o = over[(size_t)(k - kMaxPages)];
+                    json::Value e = genericQ;
+                    if (json::Value* t = e.get("Tab")) t->text = std::to_string(sl.overflowFnKey + 1);
+                    if (json::Value* t = e.get("SubTab")) t->text = std::to_string(k - kMaxPages + 1);
+                    if (json::Value* d = e.get("Bank Direction")) d->text = o.dir;
+                    if (json::Value* ql = e.get("Q-Links"))
+                        for (auto& kv : ql->members)
+                        {
+                            const int q = std::atoi(kv.first.c_str() + (kv.first.rfind("Q-Link ", 0) == 0 ? 7 : 0)) - 1;
+                            if (q >= 0 && q < 16) kv.second.text = std::to_string(o.target[q]);
+                        }
+                    qMap->push(std::move(e));
+                }
         }
         for (const json::Value& t : laterTabs) m.appendTab(t);
+        m.sortTabs();
         {
             std::lock_guard<std::mutex> lk(gSessionMutex);   // the first skin of this MPC run is the one on screen
-            if (!gSessionQlKnown) { gSessionQl = table; gSessionQlKnown = true; }
+            if (!gSessionQlKnown)
+            {
+                gSessionQl = table;
+                for (int s = 0; s < kSlots; ++s) for (int p = 0; p < kPanelSteps; ++p) gSessionMap[s][p] = maps[s][p];
+                gSessionQlKnown = true;
+            }
         }
         const std::string text = m.result();
         bool ok = true;

@@ -46,10 +46,35 @@ bool jsonString(const std::string& json, const char* key, std::string& out)
             if (q < json.size() && json[q] == '"')
             {
                 std::string v;
+                auto hex4 = [&](size_t at, unsigned& cp) {
+                    if (at + 4 > json.size()) return false;
+                    cp = 0;
+                    for (size_t i = at; i < at + 4; ++i)
+                    {
+                        const char h = json[i];
+                        cp = cp * 16 + (unsigned)(h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : 99);
+                        if (cp > 0xFFFFF) return false;
+                    }
+                    return true;
+                };
                 for (++q; q < json.size() && json[q] != '"'; ++q)
                 {
-                    if (json[q] == '\\' && q + 1 < json.size()) ++q;
-                    v.push_back(json[q]);
+                    if (json[q] != '\\' || q + 1 >= json.size()) { v.push_back(json[q]); continue; }
+                    const char e = json[++q];
+                    unsigned cp = 0;
+                    if (e == 'u' && hex4(q + 1, cp))   // "\u03c0" (πClideaN's plugin.json) -> UTF-8
+                    {
+                        q += 4;
+                        unsigned lo = 0;
+                        if (cp >= 0xD800 && cp < 0xDC00 && q + 6 < json.size() && json[q + 1] == '\\' && json[q + 2] == 'u' && hex4(q + 3, lo))
+                        { cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); q += 6; }
+                        if (cp < 0x80) v.push_back((char)cp);
+                        else if (cp < 0x800) { v.push_back((char)(0xC0 | (cp >> 6))); v.push_back((char)(0x80 | (cp & 0x3F))); }
+                        else if (cp < 0x10000) { v.push_back((char)(0xE0 | (cp >> 12))); v.push_back((char)(0x80 | ((cp >> 6) & 0x3F))); v.push_back((char)(0x80 | (cp & 0x3F))); }
+                        else { v.push_back((char)(0xF0 | (cp >> 18))); v.push_back((char)(0x80 | ((cp >> 12) & 0x3F))); v.push_back((char)(0x80 | ((cp >> 6) & 0x3F))); v.push_back((char)(0x80 | (cp & 0x3F))); }
+                        continue;
+                    }
+                    v.push_back(e == 'n' ? '\n' : e == 't' ? '\t' : e);
                 }
                 out = v;
                 return true;

@@ -66,6 +66,13 @@ plugin's whole interface (up to 8 pages) sits on one key:
 **Q-Links** follow the page: on a favorite's own panel they turn the controls that plugin's own Q-Link map puts on
 that page (and the MPC highlights them); on the knob pages they turn the 16 knobs.
 
+A favorite with **more than 8 pages** continues on **F5** (Sequencer, pages 9–16) and **F6** (Sound Source), as far as
+the MPC's limit of 32 pages per screen allows. Their Q-Links follow the first favorite that has that page.
+
+Big panels work: Coupler connects the parameters a favorite's panel actually uses, up to 2560 for the Sequencer
+(πClideaN uses 1126 of its 4096) and 1024 for the Sound Source. Every sequencer in the Open MPC catalog fits (checked
+offline, 2026-12-20, with `tests/panel_sweep`).
+
 Turn **Favorite** on with a plugin loaded to make it a favorite. The MPC reads a plugin's screen once per run, so the
 panel appears **after the next MPC restart**; **Seq Panel / Sound Panel** on RACK say where things stand ("Own panel",
 "Own panel after restart", "Knobs"...). Turn Favorite off to remove it.

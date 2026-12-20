@@ -40,7 +40,12 @@ struct Slot
     std::vector<int> stepOf;   // stepOf[source index] = picker step showing it (0 = not in this picker)
     int paramBase = 0;         // host parameter index of the plugin's parameter 0
     int paramCount = 0;        // proxies this slot has; handles past it are dropped
+    // Optional (Coupler 2.4.1): host parameter for parameter n of source i, or -1 (dropped); replaces
+    // paramBase + n for the panels. proxyOf: host parameter -> this slot's proxy number, or -1.
+    std::function<int(int, int)> hostParam;
+    std::function<int(int)> proxyOf;
     int fnKey = 1;             // first function key of this slot's pages (8 sub-tabs each, then the next key)
+    int overflowFnKey = -1;    // Coupler 2.4.1: pages 9-16 go on this function key instead of the next one
     // Optional generic page (the host's own knobs) shown while no panel matches, repeated genericPages times, each
     // copy's "Parameter N" handles shifted by paramBase - genericTemplateBase + page * genericStride.
     const Value* genericTemplate = nullptr;   // a CustomComponentDefinition
@@ -51,7 +56,7 @@ struct Slot
     const Value* qlinkBounds = nullptr;       // qlinkBoundsData for every page (Q-Link groups); null: []
     std::vector<const Value*> pageBounds;     // per page, overrides qlinkBounds where set (a favorite's own groups)
     // Optional: rebind a control to another host parameter. Called for every handle that is exactly "Parameter N"
-    // with N one of this slot's proxies, on each page: (source index or -1 for the generic page, page, N - paramBase).
+    // with N one of this slot's proxies, on each page: (source index or -1 for the generic page, page, proxy number).
     // Returns the host parameter to bind instead, or -1 to keep the proxy. Coupler binds the controls on a page's
     // Q-Links to that page's Q-Link parameters this way, so the knobs turn them and the MPC highlights them.
     std::function<int(int, int, int)> rebind;
@@ -111,8 +116,30 @@ inline int maxParamIn(const std::string& s)
     return best;
 }
 
+// Every N in "Parameter N" / "Parameter {Increment:Base=N" inside a string, added to out.
+inline void paramsIn(const std::string& s, std::set<int>& out)
+{
+    static const char* kP = "Parameter ";
+    for (size_t p = s.find(kP); p != std::string::npos; p = s.find(kP, p + 1))
+    {
+        size_t q = p + std::strlen(kP);
+        if (s.compare(q, 15, "{Increment:Base") == 0) { q = s.find('=', q); if (q == std::string::npos) break; ++q; }
+        if (q >= s.size() || s[q] < '0' || s[q] > '9') continue;
+        int n = 0;
+        while (q < s.size() && s[q] >= '0' && s[q] <= '9' && n < 1000000) n = n * 10 + (s[q++] - '0');
+        out.insert(n);
+    }
+}
+inline void paramsDeep(const Value& v, std::set<int>& out)
+{
+    if (v.type == Value::String) { paramsIn(v.text, out); return; }
+    for (const Value& i : v.items) paramsDeep(i, out);
+    for (const auto& kv : v.members) paramsDeep(kv.second, out);
+}
+
 // "Parameter N" -> "Parameter base+N"; an index the host has no proxy for becomes "Invalid" (hidden, inert).
-inline std::string shiftParams(const std::string& s, int base, int count)
+// With map set, N goes to map(N) instead (-1: no proxy).
+inline std::string shiftParams(const std::string& s, int base, int count, const std::function<int(int)>* map = nullptr)
 {
     static const char* kP = "Parameter ";
     if (s.find(kP) == std::string::npos) return s;
@@ -127,17 +154,18 @@ inline std::string shiftParams(const std::string& s, int base, int count)
         size_t e = numAt;
         long n = 0;
         while (e < s.size() && s[e] >= '0' && s[e] <= '9') n = n * 10 + (s[e++] - '0');
-        if (numAt == q && n >= count) { o.append(s, from, p - from); o += "Invalid"; from = e; continue; }
+        const long to = map ? (long)(*map)((int)n) : (n < count ? n + base : -1);
+        if (numAt == q && to < 0) { o.append(s, from, p - from); o += "Invalid"; from = e; continue; }
         o.append(s, from, numAt - from);
-        o += std::to_string(n + base);
+        o += std::to_string(to < 0 ? n + base : to);
         from = e;
     }
     o.append(s, from, std::string::npos);
     return o;
 }
 
-// Rewrite every string that is exactly "Parameter N" (lo <= N < hi) through f(N - lo); -1 keeps it.
-inline void rebindParams(Value& v, int lo, int hi, const std::function<int(int)>& f)
+// Rewrite every string that is exactly "Parameter N" with proxyOf(N) >= 0 through f(proxyOf(N)); -1 keeps it.
+inline void rebindParams(Value& v, const std::function<int(int)>& proxyOf, const std::function<int(int)>& f)
 {
     static const char* kP = "Parameter ";
     if (v.type == Value::String)
@@ -145,13 +173,15 @@ inline void rebindParams(Value& v, int lo, int hi, const std::function<int(int)>
         if (v.text.compare(0, 10, kP) != 0 || v.text.size() <= 10) return;
         long n = 0;
         for (size_t i = 10; i < v.text.size(); ++i) { const char c = v.text[i]; if (c < '0' || c > '9') return; n = n * 10 + (c - '0'); }
-        if (n < lo || n >= hi) return;
-        const int r = f((int)(n - lo));
+        if (n > 1000000) return;
+        const int k = proxyOf((int)n);
+        if (k < 0) return;
+        const int r = f(k);
         if (r >= 0) v.text = "Parameter " + std::to_string(r);
         return;
     }
-    for (Value& i : v.items) rebindParams(i, lo, hi, f);
-    for (auto& kv : v.members) rebindParams(kv.second, lo, hi, f);
+    for (Value& i : v.items) rebindParams(i, proxyOf, f);
+    for (auto& kv : v.members) rebindParams(kv.second, proxyOf, f);
 }
 
 class Merger
@@ -217,6 +247,9 @@ public:
             {
                 ++st.panels;
                 L.maxParam = maxParamDeep(v);
+                for (const Value& d : L.defs) paramsDeep(d, L.params);
+                for (const Value& tb : L.tabs) paramsDeep(tb, L.params);
+                if (!L.params.empty()) L.maxParam = std::max(L.maxParam, *L.params.rbegin());
                 st.maxParam = std::max(st.maxParam, L.maxParam);
             }
             src_.push_back(std::move(L));
@@ -224,6 +257,7 @@ public:
     }
 
     int maxParamOf(size_t i) const { return i < src_.size() ? src_[i].maxParam : -1; }
+    const std::set<int>& paramsOf(size_t i) const { static const std::set<int> none; return i < src_.size() ? src_[i].params : none; }
     bool usable(size_t i) const { return i < src_.size() && src_[i].ok; }
     size_t pageCount(size_t i) const { return i < src_.size() ? src_[i].tabs.size() : 0; }
     // Source i's page k's own Q-Link rectangles (qlinkBoundsData), or null if it has none.
@@ -261,7 +295,10 @@ public:
             const int step = i < slot.stepOf.size() ? slot.stepOf[i] : 0;
             if (!L.ok || step <= 0) continue;
             const std::string prefix = "s" + std::to_string(slotIndex) + "p" + std::to_string(i) + ":";
-            Ctx c{prefix, &L.defNames, slot.paramBase, slot.paramCount, L.src.imagePrefix};
+            Ctx c{prefix, &L.defNames, slot.paramBase, slot.paramCount, L.src.imagePrefix, nullptr};
+            if (slot.hostParam) c.map = [&slot, i](int n) { return slot.hostParam((int)i, n); };
+            const std::function<int(int)> proxyOf = slot.proxyOf ? slot.proxyOf : std::function<int(int)>(
+                [&slot](int h) { return h >= slot.paramBase && h < slot.paramBase + slot.paramCount ? h - slot.paramBase : -1; });
             for (const Value& d : L.defs)
             {
                 Value nd = d;
@@ -288,8 +325,7 @@ public:
                     Value d = *cd;
                     transform(d, c, std::string());
                     if (slot.rebind)
-                        rebindParams(d, slot.paramBase, slot.paramBase + slot.paramCount,
-                                     [&](int n) { return slot.rebind((int)i, (int)k, n); });
+                        rebindParams(d, proxyOf, [&](int n) { return slot.rebind((int)i, (int)k, n); });
                     pageDef = prefix + "page" + std::to_string(k);
                     Value entry = Value::obj();
                     entry.add("key", Value::str(pageDef));
@@ -308,8 +344,7 @@ public:
                                     if (Value* v = nd.get("value"))
                                     {
                                         transform(*v, c, std::string());
-                                        rebindParams(*v, slot.paramBase, slot.paramBase + slot.paramCount,
-                                                     [&](int n) { return slot.rebind((int)i, (int)k, n); });
+                                        rebindParams(*v, proxyOf, [&](int n) { return slot.rebind((int)i, (int)k, n); });
                                     }
                                     pageDef = prefix + "qlpage" + std::to_string(k);
                                     nd.get("key")->text = pageDef;
@@ -332,10 +367,12 @@ public:
                     if (Value* b = e.get("bounds"))
                         if (Value* sw = b->get("showWhenDataModelInvalid")) sw->text = "HideOnInvalidName";
             static const std::set<std::string> kNoNames;
-            Ctx c{std::string(), &kNoNames, slot.paramBase - slot.genericTemplateBase + k * slot.genericStride, 1 << 30, std::string()};
+            Ctx c{std::string(), &kNoNames, slot.paramBase - slot.genericTemplateBase + k * slot.genericStride, 1 << 30, std::string(), nullptr};
             transform(d, c, std::string());
+            const std::function<int(int)> proxyOf = slot.proxyOf ? slot.proxyOf : std::function<int(int)>(
+                [&slot](int h) { return h >= slot.paramBase && h < slot.paramBase + slot.paramCount ? h - slot.paramBase : -1; });
             if (slot.rebind)
-                rebindParams(d, slot.paramBase, slot.paramBase + slot.paramCount, [&](int n) { return slot.rebind(-1, k, n); });
+                rebindParams(d, proxyOf, [&](int n) { return slot.rebind(-1, k, n); });
             const std::string def = "s" + std::to_string(slotIndex) + "gen" + std::to_string(k);
             Value entry = Value::obj();
             entry.add("key", Value::str(def));
@@ -356,7 +393,7 @@ public:
             Value tab = Value::obj();
             tab.add("version", Value::num(1));
             tab.add("tabName", Value::str(slot.letter + " " + std::to_string(k + 1)));
-            tab.add("fnKeyIndex", Value::num(slot.fnKey + k / 8));
+            tab.add("fnKeyIndex", Value::num(k >= 8 && slot.overflowFnKey >= 0 ? slot.overflowFnKey : slot.fnKey + k / 8));
             tab.add("fnKeySubIndex", Value::num(k % 8));
             tab.add("componentDefinition", std::move(root));
             const Value* qb = (size_t)k < slot.pageBounds.size() && slot.pageBounds[(size_t)k] ? slot.pageBounds[(size_t)k] : slot.qlinkBounds;
@@ -367,6 +404,18 @@ public:
 
     // Add a tab after the slots' tabs (a host page that sits on a later function key).
     void appendTab(const Value& tab) { if (Value* pd = out_.get("pageData")) if (Value* t = pd->get("tabs")) t->push(tab); }
+    // Tabs in function key order (F1 sub-tabs, F2 sub-tabs, ...), as a built skin has them.
+    void sortTabs()
+    {
+        Value* pd = out_.get("pageData");
+        Value* t = pd ? pd->get("tabs") : nullptr;
+        if (!t) return;
+        auto key = [](const Value& v, const char* k) { const Value* x = v.get(k); return x ? x->asInt() : 0; };
+        std::stable_sort(t->items.begin(), t->items.end(), [&](const Value& a, const Value& b) {
+            const long long fa = key(a, "fnKeyIndex"), fb = key(b, "fnKeyIndex");
+            return fa != fb ? fa < fb : key(a, "fnKeySubIndex") < key(b, "fnKeySubIndex");
+        });
+    }
 
     std::string result() const { return json::write(out_); }
 
@@ -376,6 +425,7 @@ private:
         Source src;
         bool ok = false;
         int maxParam = -1;
+        std::set<int> params;      // every parameter its pages use
         std::vector<Value> defs;
         std::set<std::string> defNames;
         std::vector<Value> replacements;
@@ -387,6 +437,7 @@ private:
         const std::set<std::string>* names;
         int base, count;
         std::string imagePrefix;
+        std::function<int(int)> map;   // set: plugin parameter -> host parameter (-1: none), instead of base/count
     };
     Value out_;
     std::vector<Loaded> src_;
@@ -426,7 +477,7 @@ private:
             case Value::String:
                 if ((key == "type" || key == "componentName" || key == "additionalData") && c.names->count(v.text)) { v.text = c.prefix + v.text; return; }
                 if (!v.text.empty() && v.text[0] != '/' && endsWithImageExt(v.text)) { v.text = c.imagePrefix + v.text; return; }
-                v.text = shiftParams(v.text, c.base, c.count);
+                v.text = shiftParams(v.text, c.base, c.count, c.map ? &c.map : nullptr);
                 return;
             case Value::Array:
                 for (Value& i : v.items) transform(i, c, key);
