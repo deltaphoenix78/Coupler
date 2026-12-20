@@ -187,6 +187,7 @@ inline void rebindParams(Value& v, const std::function<int(int)>& proxyOf, const
 class Merger
 {
 public:
+    bool flattenPages = false;   // Coupler 2.4.4: page controls straight on the tab (see flattenInto)
     // A proxy can carry only one replacement list, and a list also replaces the plugin's own (live) value text, so a
     // host whose proxies serve several plugins should leave them out.
     bool keepReplacements = true;
@@ -354,9 +355,11 @@ public:
                 }
                 if (pageDef.empty()) continue;
                 ++st.pages;
-                pageEntries[k].push(pageEntry(pageDef, slot.pickerParam < 0 ? std::string() :   // < 0: always shown
-                                              "IndexedEnabling/" + std::to_string(step) + "/" + std::to_string(slot.pickerSteps) +
-                                                  "/Parameter " + std::to_string(slot.pickerParam)));
+                const std::string enable = slot.pickerParam < 0 ? std::string() :   // < 0: always shown
+                                           "IndexedEnabling/" + std::to_string(step) + "/" + std::to_string(slot.pickerSteps) +
+                                               "/Parameter " + std::to_string(slot.pickerParam);
+                if (!flattenPages || !flattenInto(pageEntries[k], defs, pageDef, enable)) pageEntries[k].push(pageEntry(pageDef, enable));
+                else if (pageDef.rfind(prefix + "page", 0) == 0 || pageDef.rfind(prefix + "qlpage", 0) == 0) dropDef(defs, pageDef);
             }
         }
         for (int k = 0; k < slot.genericPages && k < maxPages && slot.genericTemplate; ++k)
@@ -378,7 +381,9 @@ public:
             entry.add("key", Value::str(def));
             entry.add("value", std::move(d));
             defs.push(std::move(entry));
-            pageEntries[(size_t)k].push(pageEntry(def, slot.genericEnable));
+            if (!flattenPages || !flattenInto(pageEntries[(size_t)k], defs, def, slot.genericEnable))
+                pageEntries[(size_t)k].push(pageEntry(def, slot.genericEnable));
+            else dropDef(defs, def);
         }
         Value& tabs = *pd->get("tabs");
         for (int k = 0; k < maxPages; ++k)
@@ -498,6 +503,42 @@ private:
         b.add("focussed", one());
         b.add("unfocussed", one());
         return b;
+    }
+
+    // Put the controls of page definition `def` straight on the tab, each shown only while `enable` holds, instead
+    // of one child component holding them: the MPC's tap-to-select-Q-Link-bank ("Q-Link" action) only moved the
+    // outline for controls directly on the tab (Coupler 2.4.4, seen on a Live III). False if def is not found.
+    static bool flattenInto(Value& out, const Value& defs, const std::string& def, const std::string& enable)
+    {
+        const Value* page = nullptr;
+        for (const Value& d : defs.items)
+            if (const Value* k = d.get("key")) if (k->text == def) { page = d.get("value"); break; }
+        const Value* cds = page ? page->get("componentsData") : nullptr;
+        if (!cds) return false;
+        for (const Value& e : cds->items)
+        {
+            Value ne = e;
+            Value* b = ne.get("bounds");
+            if (!b) { ne.add("bounds", Value::obj()); b = ne.get("bounds"); }
+            if (Value* v = b->get("version")) v->text = "2"; else b->add("version", Value::num(2));
+            Value* inv = b->get("additionalInvalidatingHandles");
+            if (!inv) { b->add("additionalInvalidatingHandles", Value::arr()); inv = b->get("additionalInvalidatingHandles"); }
+            for (size_t a = 0; a < enable.size();)
+            {
+                size_t z = enable.find('|', a);
+                if (z == std::string::npos) z = enable.size();
+                if (z > a) inv->push(Value::str(enable.substr(a, z - a)));
+                a = z + 1;
+            }
+            out.push(std::move(ne));
+        }
+        return true;
+    }
+
+    static void dropDef(Value& defs, const std::string& def)
+    {
+        for (size_t i = defs.items.size(); i-- > 0;)
+            if (const Value* k = defs.items[i].get("key")) if (k->text == def) { defs.items.erase(defs.items.begin() + (long)i); return; }
     }
 
     static Value pageEntry(const std::string& def, const std::string& enable)

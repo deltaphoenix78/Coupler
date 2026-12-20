@@ -53,7 +53,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.4.3";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.4.4";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -925,7 +925,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2403;
+        info.version      = 2404;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1466,7 +1466,8 @@ private:
                 sources.push_back(src);
             }
         skin::Merger m;
-        m.keepReplacements = false;   // proxies serve many plugins: always show the loaded plugin's own value text
+        m.keepReplacements = false;
+        m.flattenPages = true;        // the MPC's tap-to-select-Q-Link-bank needs the controls straight on the tab   // proxies serve many plugins: always show the loaded plugin's own value text
         skin::Stats st;
         if (!m.begin(base)) return false;
         m.load(sources, st);
@@ -1692,9 +1693,10 @@ private:
             // Bind the controls on each page's Q-Links to that page's QL parameters, so the MPC outlines and
             // highlights them. The generic knobs stay on their proxies on a page a favorite also uses: two
             // controls on one QL (one of them hidden) confused the MPC's highlight (2.2.2).
-            sl.rebind = [&table, &sl, &pageHasFav, s](int src, int page, int n) -> int {
+            sl.rebind = [&table, &sl, s](int src, int page, int n) -> int {
                 if (page < 0 || page >= kMaxPages) return -1;
-                if (src < 0 && pageHasFav[page]) return -1;
+                // 2.4.4: generic knobs are bound on every page again (they were left on their proxies on pages a
+                // favorite uses, 2.2.2, so tapping them never selected a Q-Link bank)
                 const int p = src < 0 ? 0 : (src < (int)sl.stepOf.size() ? sl.stepOf[(size_t)src] : 0);
                 if (src >= 0 && p == 0) return -1;
                 for (int q = 0; q < 16; ++q)
