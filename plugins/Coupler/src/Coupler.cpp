@@ -53,7 +53,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.4.1";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.4.2";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -479,7 +479,10 @@ public:
     bool integerSteps(int index, int& lo, int& hi) override
     {
         if (index != slotParam(0, spPlugin) && index != slotParam(1, spPlugin)) return false;
-        lo = 0; hi = (int)plugins_.size();
+        const int s = index == slotParam(0, spPlugin) ? 0 : 1;
+        // Favorites Only: one detent per favorite. Reporting the whole list here made the knob need several
+        // detents per favorite, unevenly, which felt jerky with few favorites (2.4.1).
+        lo = 0; hi = favOnly(s) ? slots_[s].choiceCount.load(std::memory_order_acquire) : (int)plugins_.size();
         return hi > 0;
     }
 
@@ -918,7 +921,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2401;
+        info.version      = 2402;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;

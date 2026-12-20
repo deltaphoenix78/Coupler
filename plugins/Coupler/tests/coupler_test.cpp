@@ -318,6 +318,13 @@ int main(int argc, char** argv)
             std::string all; for (auto& m : favMenu) all += m + " | ";
             std::printf("INFO  Sound Source with Favorites Only: %s (picker at %.2f)\n", all.c_str(), home);
             CHECK(favMenu.size() == 2 && favMenu[1] == "Simple Synth" && home > 0.99f, "Favorites Only lists only the favorites, and the loaded one stays chosen");
+            {
+                VstParameterProperties pp;
+                std::memset(&pp, 0, sizeof pp);
+                rack.fx->dispatcher(rack.fx, effGetParameterProperties, kSndPlugin, 0, &pp, 0.0f);
+                CHECK((pp.flags & kVstParameterUsesIntStep) && pp.maxInteger + 1 == (int)favMenu.size(),
+                      "with Favorites Only the picker has one step per favorite (%d..%d)", pp.minInteger, pp.maxInteger);
+            }
             settle();
             CHECK(rack.display(kSndPlugin) == "Simple Synth", "and turning it on loaded nothing else");
             rack.fx->setParameter(rack.fx, kSndFavOnly, 0.0f);
