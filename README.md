@@ -12,5 +12,19 @@ plugin and the result records into clips like any instrument.
 - Test (Linux): `sh plugins/Coupler/tests/run_tests.sh` (and `plugins/Lanes/tests/run_tests.sh`).
 
 This repository is a copy of Akai's MIT-licensed [MPC Plugin SDK](https://github.com/inmusic-software/mpc-plugin-builder-sdk)
-(commit 0e1866d, SDK 1.2; its README is [SDK-README.md](SDK-README.md)) with these plugins added and two optional hooks
-(`formatName`, `formatLabel`) added to `framework/mpc_plugin.h`.
+(commit 0e1866d, SDK 1.2; its README is [SDK-README.md](SDK-README.md)) with these plugins added and three optional hooks
+(`formatName`, `formatLabel`, `integerSteps`) added to `framework/mpc_plugin.h`.
+
+## Status
+
+Coupler 2.4.0 is tested on an MPC Live III (MPC OS 3.10.1+): hosting a sequencer and a synth, favorite panels, presets,
+and recording the sequencer into clips on the same track. Other MPCs have not been tried yet.
+
+Coupler loads other plugins (`dlopen`), which is what a host does; it only loads instruments found in `VST2 Plugins`
+folders. It writes one file outside its own folder: `VST2 Plugins/Coupler favorites.txt`, its list of favorites.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The SDK code is (c) inMusic Brands, Inc., also MIT. Coupler ships no samples, ROMs or
+other people's plugins.
+
