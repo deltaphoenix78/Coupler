@@ -43,6 +43,11 @@ so step 1 is done on the MPC.
 The notes leave once per audio block, so they can be a few milliseconds off the grid; quantise the clip if needed.
 Several Couplers each open a port called "Coupler Seq Out".
 
+**Notes leaking to other tracks?** Sequencers such as Sunflower, πClidean, STROBE and Euclid send on their own MIDI
+ports, which Coupler reads directly. If one of those ports also has **Enable Track** on in Preferences → MIDI, the MPC
+plays its notes on the selected track (or any track whose input is "All") as well. Turn Enable Track off for those
+ports and leave it on only for Coupler Seq Out.
+
 ## SETUP page (F4)
 
 - **Seq Favorites Only / Sound Favorites Only**: that slot's picker steps through None and its favorites only
