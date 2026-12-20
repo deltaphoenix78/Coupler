@@ -54,7 +54,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.5.1";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.5.2";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -65,7 +65,7 @@ inline int proxyTotal(int s) { return s == 0 ? kProxies + kSeqExtra : kProxies; 
 constexpr int kMaxEvents     = 512;     // MIDI events per slot per block
 constexpr int kChunkFrames   = 1024;    // hosted plugins never see bigger blocks than this
 constexpr int kMaxChannels   = 32;      // hosted outputs we give buffers to (we mix the first 2; Sixteen04 has 24)
-constexpr int kMaxFavorites  = 12;      // per slot (8 until 2.2.2; the 400 MB artwork budget still caps them)
+constexpr int kMaxFavorites  = 12;      // per slot (8 until 2.2.2; the 800 MB artwork budget still caps them)
 constexpr int kMaxChoices    = lanes::kMaxPlugins + 1;   // a picker's short list (favorites, or MIDI senders) + the loaded plugin
 constexpr int kPanelSteps    = kMaxFavorites + 1;   // Panel parameter: 0 = generic knobs, 1..12 = favorite position
 constexpr int kGenericPages  = 8;       // 16 knobs each
@@ -74,7 +74,7 @@ constexpr int kMaxAllPages   = 16;      // 2.4.1: a favorite's pages 9-16 go on 
 constexpr int kMaxTabs       = 32;      // the MPC's limit for one skin
 constexpr int kPickerDetents = 32;      // a picker knob has at least about this many detents (short lists get several per choice)
 constexpr int kPickerSettleMs = 2000;     // load a plugin only once the picker has rested this long (turning stays smooth)
-constexpr double kArtBudgetMB = 400.0;  // decoded pictures of all favorite panels together
+constexpr double kArtBudgetMB = 800.0;  // decoded pictures of all favorite panels together
 
 // ----- parameter layout (never reorder once projects exist) -------------------
 enum SlotParam : int { spPlugin = 0, spLevel, spMute, spFavorite, spPanel, kParamsPerSlot };
@@ -162,7 +162,7 @@ inline const int* bankOrder(const std::string& dir)
 
 // 2.5: no MPC outline any more. The controls stay on their proxies; the Q-Links follow the group of four that holds
 // the control last moved on screen. order[s][k][j] is the Q-Link (0-based) at bank position j of page k (the page's
-// Bank Direction): bank b is positions 4b..4b+3, and bank b of the MPC drives group (b + offset) % 4.
+// Bank Direction): bank b is positions 4b..4b+3, and since 2.5.2 every bank drives the chosen group.
 struct QlTable
 {
     short target[kSlots][kPanelSteps][kMaxPages][16];
@@ -455,7 +455,6 @@ public:
             const int s = (index - kQlBase) / kQlPerSlot, r = (index - kQlBase) % kQlPerSlot;
             // the value Coupler itself just gave it, coming back (the MPC can echo what it is told): not a turn
             if (const int t0 = qlTarget(s, r / 16, r % 16); t0 >= 0 && std::fabs(getNormalised(index) - getNormalised(proxyParam(s, t0))) < 1e-6f) return;
-            if (gSessionQlKnown) slots_[s].qlBank[r / 16].store(gSessionQl.posOf[s][r / 16][r % 16] / 4, std::memory_order_relaxed);
             const int t = qlTarget(s, r / 16, r % 16);
             if (t >= 0)
             {
@@ -771,8 +770,7 @@ private:
         long long namesReadAt = 0;               // worker: last refreshProxies for namesDirty
         std::atomic<int> favoriteWanted{-1};     // the user tapped Favorite: 1 add, 0 remove
         std::atomic<bool> panelTouched{false};   // the user turned the (read-only) Panel status
-        std::atomic<int> qlOffset[kMaxPages] = {}; // 2.5: MPC bank b of page k drives group (b + offset) % 4
-        std::atomic<int> qlBank[kMaxPages] = {};   // the MPC bank whose Q-Link last moved on page k
+        std::atomic<int> qlOffset[kMaxPages] = {}; // 2.5.2: the group of four every Q-Link bank of page k turns
         std::vector<std::string> proxyName = std::vector<std::string>(kProxyTotal);   // uiMutex_
         std::string favoriteText = "-";          // uiMutex_
         std::string favoriteNote;                // why the last tap did nothing (uiMutex_)
@@ -990,7 +988,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2501;
+        info.version      = 2502;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1190,8 +1188,10 @@ private:
     {
         if (!gSessionQlKnown) return -1;
         const int p = panelOf(getNormalised(slotParam(s, spPanel)));
+        // 2.5.2: every MPC bank drives the chosen group. A touch on screen makes the MPC switch Q-Link banks by
+        // itself, so tying groups to banks (2.5.0) put the knobs on the next group after a touch.
         const int pos = gSessionQl.posOf[s][k][q];
-        const int g = (pos / 4 + slots_[s].qlOffset[k].load(std::memory_order_relaxed)) % 4;
+        const int g = slots_[s].qlOffset[k].load(std::memory_order_relaxed);
         const int t = gSessionQl.target[s][p][k][gSessionQl.order[s][k][g * 4 + pos % 4]];
         return t < proxyTotal(s) ? t : -1;
     }
@@ -1205,8 +1205,7 @@ private:
             for (int q = 0; q < 16; ++q)
                 if (gSessionQl.target[s][p][k][q] == t)
                 {
-                    const int g = gSessionQl.posOf[s][k][q] / 4;
-                    const int off = (g - slots_[s].qlBank[k].load(std::memory_order_relaxed) + 4) % 4;
+                    const int off = gSessionQl.posOf[s][k][q] / 4;   // the group of four the Q-Links now turn
                     if (slots_[s].qlOffset[k].exchange(off, std::memory_order_relaxed) != off) { syncQlPage(s, k); moved = true; }
                     break;
                 }

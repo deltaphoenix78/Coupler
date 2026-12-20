@@ -226,6 +226,11 @@ int main(int argc, char** argv)
             rack.fx->setParameter(rack.fx, q13, 0.5f);
             rack.render(0.05);
             CHECK(std::fabs(rack.fx->getParameter(rack.fx, proxy) - 0.5f) < 1e-3f, "and Q-Link 13 now turns it");
+            // 2.5.2: whichever Q-Link bank the MPC is on (a touch can switch it), its first knob turns the same control
+            rack.fx->setParameter(rack.fx, q14, 0.3f);
+            rack.render(0.05);
+            CHECK(rack.names[(size_t)q14] == n14 && std::fabs(rack.fx->getParameter(rack.fx, proxy) - 0.3f) < 1e-3f,
+                  "every Q-Link bank turns the chosen group (the next bank's first Q-Link turns it too)");
         }
         std::printf("\n%s (%d failure%s)\n", gFails ? "FAILED" : "ALL PASSED", gFails, gFails == 1 ? "" : "s");
         return gFails ? 1 : 0;

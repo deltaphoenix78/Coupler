@@ -74,7 +74,7 @@ plugin's whole interface (up to 8 pages) sits on one key:
 **Q-Links** (2.5) follow the last control you moved on screen: move any knob or fader on a page and the Q-Links take
 over its group of four (the groups of that plugin's own Q-Link map on a favorite's panel; columns of four on the knob
 pages). Coupler draws no Q-Link outline there: the MPC's outline never followed taps inside a host. A tap without
-moving the control selects nothing. The MPC's Q-Link bank button still steps on to the next groups.
+moving the control selects nothing. Every Q-Link bank turns that same group, so a touch that makes the MPC switch banks changes nothing.
 
 A favorite with **more than 8 pages** continues on **F5** (Sequencer, pages 9–16) and **F6** (Sound Source), as far as
 the MPC's limit of 32 pages per screen allows. Their Q-Links follow the first favorite that has that page.
@@ -87,7 +87,7 @@ Turn **Favorite** on with a plugin loaded to make it a favorite. The MPC reads a
 panel appears **after the next MPC restart**; **Seq Panel / Sound Panel** on RACK say where things stand ("Own panel",
 "Own panel after restart", "Knobs"...). Turn Favorite off to remove it.
 
-Limits: 12 favorites per slot, and all favorites' pictures together at most about 400 MB once decoded (the MPC keeps
+Limits: 12 favorites per slot, and all favorites' pictures together at most about 800 MB once decoded (400 MB until 2.5.2) (the MPC keeps
 every picture of a screen in memory, hidden or not; putting all 48 installed panels in one screen froze an MPC). A
 favorite that would go over says "Too much artwork". The favorites list is `Coupler favorites.txt` in the `VST2 Plugins` folder, beside Coupler's own folder, so it survives
 replacing the folder with an update.
