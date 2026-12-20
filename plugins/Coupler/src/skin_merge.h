@@ -39,7 +39,7 @@ struct Slot
     std::vector<int> stepOf;   // stepOf[source index] = picker step showing it (0 = not in this picker)
     int paramBase = 0;         // host parameter index of the plugin's parameter 0
     int paramCount = 0;        // proxies this slot has; handles past it are dropped
-    int fnKey = 1;             // function key of this slot's pages
+    int fnKey = 1;             // first function key of this slot's pages (8 sub-tabs each, then the next key)
     // Optional generic page (the host's own knobs) shown while no panel matches, repeated genericPages times, each
     // copy's "Parameter N" handles shifted by paramBase - genericTemplateBase + page * genericStride.
     const Value* genericTemplate = nullptr;   // a CustomComponentDefinition
@@ -47,6 +47,7 @@ struct Slot
     int genericStride = 16;
     int genericPages = 0;
     std::string genericEnable;                // e.g. "IndexedEnabling/0/9/Parameter 5"
+    const Value* qlinkBounds = nullptr;       // qlinkBoundsData for every page (Q-Link groups); null: []
 };
 
 struct Stats
@@ -291,10 +292,10 @@ public:
             Value tab = Value::obj();
             tab.add("version", Value::num(1));
             tab.add("tabName", Value::str(slot.letter + " " + std::to_string(k + 1)));
-            tab.add("fnKeyIndex", Value::num(slot.fnKey));
-            tab.add("fnKeySubIndex", Value::num(k));
+            tab.add("fnKeyIndex", Value::num(slot.fnKey + k / 8));
+            tab.add("fnKeySubIndex", Value::num(k % 8));
             tab.add("componentDefinition", std::move(root));
-            tab.add("qlinkBoundsData", Value::arr());
+            tab.add("qlinkBoundsData", slot.qlinkBounds ? *slot.qlinkBounds : Value::arr());
             tabs.push(std::move(tab));
         }
     }

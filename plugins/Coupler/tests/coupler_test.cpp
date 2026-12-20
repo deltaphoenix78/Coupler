@@ -122,7 +122,7 @@ struct Rack
     }
 };
 
-static void settle() { std::this_thread::sleep_for(std::chrono::milliseconds(150)); }
+static void settle() { std::this_thread::sleep_for(std::chrono::milliseconds(600)); }   // the picker waits 350 ms before loading
 
 
 static std::string readFile(const std::string& p) { std::string s; FILE* f = std::fopen(p.c_str(), "rb"); if (!f) return s; char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) s.append(b, n); std::fclose(f); return s; }
@@ -181,6 +181,31 @@ int main(int argc, char** argv)
         rack.render(0.05);
         std::printf("INFO  Sound control 1: %s -> %s\n", before.c_str(), rack.display(kProxy + 1024).c_str());
         CHECK(before != rack.display(kProxy + 1024), "moving a control changes the hosted plugin's value");
+
+        // 3b. turning the picker through the list loads nothing until it rests (a load per step made it choppy)
+        {
+            rack.refreshNames();
+            const std::string seqFirst = rack.names[kProxy];
+            const float home = rack.fx->getParameter(rack.fx, kSeqPlugin);
+            for (int k = 0; k <= 64; ++k)
+            {
+                rack.fx->setParameter(rack.fx, kSeqPlugin, k / 64.0f);
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            rack.refreshNames();
+            const bool unchanged = rack.names[kProxy] == seqFirst;
+            rack.fx->setParameter(rack.fx, kSeqPlugin, home);
+            settle();
+            rack.refreshNames();
+            std::printf("INFO  sequencer control 1 while turning: '%s' (before '%s'), after '%s'\n",
+                        unchanged ? seqFirst.c_str() : "changed", seqFirst.c_str(), rack.names[kProxy].c_str());
+            CHECK(unchanged, "turning the picker quickly does not load each plugin on the way");
+            CHECK(rack.names[kProxy] == seqFirst, "back on the first choice, the same sequencer is loaded");
+            const std::string tui0 = readFile(folder + "/Plugin Skins/TUI.json");
+            CHECK(tui0.find("\"SEQ 15\"") != std::string::npos && tui0.find("\"SOUND 15\"") != std::string::npos,
+                  "each slot has 15 pages (on two function keys)");
+            CHECK(tui0.find("\"qlinkBoundsData\":[]") == std::string::npos, "every page has Q-Link groups");
+        }
 
         // 4. favorites (the 3 s guard against project loads: wait it out)
         std::this_thread::sleep_for(std::chrono::milliseconds(3100));

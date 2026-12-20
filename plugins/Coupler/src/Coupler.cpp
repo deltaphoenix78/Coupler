@@ -12,7 +12,7 @@
 //   With "Pads to Sound" on, or no sequencer loaded, the track's MIDI goes to the sound source instead.
 //
 // PANELS
-//   Each slot's tabs (SEQ 1-8 on F2, SOUND 1-8 on F3) show the loaded plugin's own touch panel when it is one of the
+//   Each slot's tabs (SEQ 1-15 on F2 + F3, SOUND 1-15 on F4 + F5) show the loaded plugin's own touch panel when it is one of the
 //   slot's favorites, or 16 knobs per page that follow its parameters otherwise. The MPC reads a skin once per run,
 //   and loading every installed panel froze it, so Coupler builds its skin (TUI.json) from the favorites only, up to
 //   8 per slot and an artwork budget, and a new favorite's panel appears after the next MPC restart. Every hosted
@@ -52,7 +52,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.0.0";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.1.0";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 constexpr int kMaxEvents     = 512;     // MIDI events per slot per block
@@ -60,8 +60,10 @@ constexpr int kChunkFrames   = 1024;    // hosted plugins never see bigger block
 constexpr int kMaxChannels   = 32;      // hosted outputs we give buffers to (we mix the first 2; Sixteen04 has 24)
 constexpr int kMaxFavorites  = 8;       // per slot
 constexpr int kPanelSteps    = kMaxFavorites + 1;   // Panel parameter: 0 = generic knobs, 1..8 = favorite position
-constexpr int kGenericPages  = 4;       // 16 knobs each
-constexpr int kMaxPages      = 8;       // sub-tabs per function key (the MPC's limit)
+constexpr int kGenericPages  = 15;      // 16 knobs each
+constexpr int kSubTabs       = 8;       // sub-tabs per function key (the MPC's limit)
+constexpr int kMaxPages      = 15;      // pages per slot, on two function keys (RACK + 2 x 15 = 31 of the 32 tabs allowed)
+constexpr int kPickerSettleMs = 350;     // load a plugin only once the picker has rested this long (turning stays smooth)
 constexpr double kArtBudgetMB = 400.0;  // decoded pictures of all favorite panels together
 
 // ----- parameter layout (never reorder once projects exist) -------------------
@@ -320,7 +322,11 @@ public:
         else if (index >= kSlotBase && index < kPadsToSound)
         {
             const int s = (index - kSlotBase) / kParamsPerSlot, w = (index - kSlotBase) % kParamsPerSlot;
-            if (w == spPlugin) slots_[s].configDirty.store(true, std::memory_order_release);
+            if (w == spPlugin)
+            {
+                slots_[s].pickerMovedAt.store(nowMs(), std::memory_order_release);
+                slots_[s].configDirty.store(true, std::memory_order_release);
+            }
             else if (w == spPanel) slots_[s].panelTouched.store(true, std::memory_order_release);   // Coupler sets it: put it back
             else if (w == spFavorite && !restoring_.load() && nowMs() - bornAt_ > 3000)
             {
@@ -538,6 +544,7 @@ private:
         Hosted* ui = nullptr;                    // newest instance, for UI-thread queries (uiMutex_)
         int loadedIndex = 0;                     // plugin index of `ui` (loaderMutex_)
         std::atomic<bool> configDirty{false};
+        std::atomic<long long> pickerMovedAt{0}; // last turn of the picker (any thread)
         std::atomic<uint32_t> proxyDirty[kProxies / 32] = {};
         std::atomic<bool> proxySyncing{false};
         std::atomic<int> favoriteWanted{-1};     // the user tapped Favorite: 1 add, 0 remove
@@ -691,7 +698,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2000;
+        info.version      = 2100;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -979,7 +986,7 @@ private:
         json::Value* pd = base.get("pageData");
         json::Value* tabs = pd ? pd->get("tabs") : nullptr;
         if (!tabs) return false;
-        json::Value genericTemplate;
+        json::Value genericTemplate, genericBounds;   // the GEN page and its Q-Link rectangles
         bool haveTemplate = false;
         int genericTab = -1;
         for (size_t i = 0; i < tabs->items.size(); ++i)
@@ -989,6 +996,7 @@ private:
             if (nm && nm->text == "GEN" && t.get("componentDefinition"))
             {
                 genericTemplate = *t.get("componentDefinition");
+                if (const json::Value* qb = t.get("qlinkBoundsData")) genericBounds = *qb;
                 haveTemplate = true;
                 genericTab = (int)i;
             }
@@ -1053,10 +1061,11 @@ private:
             pages = std::min(pages, kMaxPages);
             sl.paramBase = proxyParam(s, 0);
             sl.paramCount = kProxies;
-            sl.fnKey = 1 + s;
+            sl.fnKey = 1 + 2 * s;   // Sequencer F2 + F3, Sound Source F4 + F5
             if (haveTemplate)
             {
                 sl.genericTemplate = &genericTemplate;
+                sl.qlinkBounds = genericBounds.isArray() ? &genericBounds : nullptr;   // every page gets Q-Link groups
                 sl.genericTemplateBase = proxyParam(0, 0);
                 sl.genericStride = 16;
                 sl.genericPages = kGenericPages;
@@ -1070,8 +1079,8 @@ private:
                 for (int k = 0; k < pages; ++k)
                 {
                     json::Value e = genericQ;
-                    if (json::Value* t = e.get("Tab")) t->text = std::to_string(2 + s);
-                    if (json::Value* t = e.get("SubTab")) t->text = std::to_string(k + 1);
+                    if (json::Value* t = e.get("Tab")) t->text = std::to_string(2 + 2 * s + k / kSubTabs);
+                    if (json::Value* t = e.get("SubTab")) t->text = std::to_string(k % kSubTabs + 1);
                     if (json::Value* ql = e.get("Q-Links"))
                         for (auto& kv : ql->members)
                         {
@@ -1161,6 +1170,12 @@ private:
                 std::lock_guard<std::mutex> loadLock(loaderMutex_);
                 const int want = pluginIndexOf(getNormalised(slotParam(s, spPlugin)));
                 const bool changed = want != sl.loadedIndex;
+                if (changed && !restoring_.load() && nowMs() - sl.pickerMovedAt.load(std::memory_order_acquire) < kPickerSettleMs)
+                {
+                    // still turning: loading every plugin passed on the way made the knob choppy, so wait
+                    sl.configDirty.store(true, std::memory_order_release);
+                    continue;
+                }
                 if (changed)
                 {
                     if (want > 0) alsa_.beforeLoad(s);

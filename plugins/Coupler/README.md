@@ -12,16 +12,19 @@ on. Instrument only: it does not run on the MPC Sample.
 1. Copy `deltaphoenix78 - VST - Coupler` into a `VST2 Plugins` folder on any drive, and restart the MPC.
 2. Add **Coupler** to a track. On **RACK** (F1) turn **Sequencer** and **Sound Source** to pick plugins. The lists
    hold every synth and sequencer in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads
-   `None (N) v2.0.0`: N plugins found, and the version that is running.
+   `None (N) v2.1.0`: N plugins found, and the version that is running.
 3. Press play. The sequencer's notes go to the sound source, whether the sequencer sends them as VST MIDI or on its own
    ALSA MIDI port (STROBE, Euclid, Acid, Sixteen04...).
 4. **Pads**: the track's notes (pads, keys, a recorded clip) go to the sequencer, which many use to transpose or
    trigger. With no sequencer loaded, or **Pads to Sound** on, they go to the sound source instead.
-5. **Seq Level / Sound Level** and **Mute** set each plugin's volume (some sequencers make their own sound).
+5. The picker loads a plugin once you stop turning it (about a third of a second), so scrolling the list stays smooth.
+6. **Seq Level / Sound Level** and **Mute** set each plugin's volume (some sequencers make their own sound).
 
 ## Panels and favorites
 
-**F2** (SEQ 1–8) and **F3** (SOUND 1–8; press the key again for the next page) show the loaded plugin:
+**F2 + F3** (SEQ 1–15) and **F4 + F5** (SOUND 1–15) show the loaded plugin. Each key holds 8 pages; press it again
+for the next one (F2 = SEQ 1–8, F3 = SEQ 9–15, F4 = SOUND 1–8, F5 = SOUND 9–15). Up to 240 of a plugin's parameters
+get a knob. The MPC allows 32 pages per plugin screen, so this is as many as fit beside RACK.
 
 - its **own touch panel** if it is one of that slot's favorites, or
 - **16 knobs per page** that follow its parameters (names and values come from the plugin) otherwise.
