@@ -34,7 +34,7 @@ struct Source
 struct Slot
 {
     std::string letter;        // "A"
-    int pickerParam = 0;       // host parameter that selects the plugin
+    int pickerParam = 0;       // host parameter that selects the plugin (-1: one plugin per slot, always shown)
     int pickerSteps = 1;       // None + number of plugins in the picker
     std::vector<int> stepOf;   // stepOf[source index] = picker step showing it (0 = not in this picker)
     int paramBase = 0;         // host parameter index of the plugin's parameter 0
@@ -245,8 +245,9 @@ public:
                     pageDef = L.defNames.count(cn->text) ? prefix + cn->text : cn->text;
                 if (pageDef.empty()) continue;
                 ++st.pages;
-                pageEntries[k].push(pageEntry(pageDef, "IndexedEnabling/" + std::to_string(step) + "/" + std::to_string(slot.pickerSteps) +
-                                                       "/Parameter " + std::to_string(slot.pickerParam)));
+                pageEntries[k].push(pageEntry(pageDef, slot.pickerParam < 0 ? std::string() :   // < 0: always shown
+                                              "IndexedEnabling/" + std::to_string(step) + "/" + std::to_string(slot.pickerSteps) +
+                                                  "/Parameter " + std::to_string(slot.pickerParam)));
             }
         }
         Value& tabs = *pd->get("tabs");
@@ -372,7 +373,7 @@ private:
         bounds.add("boundsType", Value::str("Absolute"));
         bounds.add("bounds", Value::str("0 0 1280 628"));
         Value inv = Value::arr();
-        inv.push(Value::str(enable));
+        if (!enable.empty()) inv.push(Value::str(enable));
         bounds.add("additionalInvalidatingHandles", std::move(inv));
         Value e = Value::obj();
         e.add("version", Value::num(2));

@@ -1,12 +1,13 @@
-# Lanes Panel Test
+# Lanes Panel Test 1.1
 
-A throwaway test for Lanes 2 (not a finished plugin). It finds every synth and sequencer on every drive, writes one
-touch skin that holds all of their own panels into its own `Plugin Skins/TUI.json` (the original is kept as
-`TUI.base.json`), and lets the **A Panel** and **B Panel** knobs pick which plugin's panel the **A** and **B** tabs show.
-Nothing is loaded or played; the panel's controls move stand-in parameters only.
+A throwaway test for Lanes 2 (not a finished plugin). **A Panel** lists every synth and sequencer on every drive that
+has a touch panel. A second after you settle on one, that plugin's panel (and only that one) is written into this
+plugin's own `Plugin Skins/TUI.json` (the original is kept as `TUI.base.json`; "None" puts it back). Remove the plugin
+from the track and add it again (or restart the MPC) and the **A** tabs (F2, press again for more pages) show it.
+**Images** picks how its pictures are found: by relative path (same drive only) or absolute path. The panel's controls
+move stand-in parameters only; nothing is loaded or played.
 
-The **Status** knob's text is the report (also written to `panel-test.txt` in the plugin folder). Images are pointed
-at the other plugins' folders, alternately by relative path (`[rel]`) and absolute path (`[abs]`), to learn which one
-the MPC accepts.
+Version 1.0 put every installed plugin's panel into one skin; with 48 plugins it froze the MPC, because the MPC loads
+every picture in a skin, hidden or not. Lanes 2 will therefore only hold the panels of the plugins in its slots.
 
 Licence: MIT.
