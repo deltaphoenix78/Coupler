@@ -12,7 +12,7 @@ on. Instrument only: it does not run on the MPC Sample.
 1. Copy `deltaphoenix78 - VST - Coupler` into a `VST2 Plugins` folder on any drive, and restart the MPC.
 2. Add **Coupler** to a track. On **RACK** (F1) turn **Sequencer** and **Sound Source** to pick plugins. The lists
    hold every synth and sequencer in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads
-   `None (N) v2.3.0`: N plugins found, and the version that is running.
+   `None (N) v2.4.0`: N plugins found, and the version that is running.
 3. Press play. The sequencer's notes go to the sound source, whether the sequencer sends them as VST MIDI or on its own
    ALSA MIDI port (STROBE, Euclid, Acid, Sixteen04...).
 4. **Pads**: the track's notes (pads, keys, a recorded clip) go to the sequencer, which many use to transpose or
@@ -28,6 +28,11 @@ on. Instrument only: it does not run on the MPC Sample.
 The MPC records a track's MIDI input, not what a plugin plays inside itself. So Coupler sends the sequencer's notes
 out of its own MIDI port, **Coupler Seq Out**, which the MPC lists as a MIDI input.
 
+By default the sequencer plays only Coupler's sound source: nothing leaves Coupler unless **Clip Mode** is
+**Record** or **Send Seq to MPC** (SETUP page, F4) is on. The SETUP page's **Seq Out** says whether the MPC is
+listening ("MPC listening") or not yet ("Off: Prefs > MIDI"). A plugin cannot change the MPC's own MIDI preferences,
+so step 1 is done on the MPC.
+
 1. Once: **Menu → Preferences → MIDI**, find **Coupler Seq Out** and turn on **Enable Track**.
 2. On the Coupler track, set the **MIDI input** to **Coupler Seq Out**.
 3. On RACK set **Clip Mode** to **Record** (the track's MIDI is ignored, so the notes coming back in don't play
@@ -37,6 +42,13 @@ out of its own MIDI port, **Coupler Seq Out**, which the MPC lists as a MIDI inp
 
 The notes leave once per audio block, so they can be a few milliseconds off the grid; quantise the clip if needed.
 Several Couplers each open a port called "Coupler Seq Out".
+
+## SETUP page (F4)
+
+- **Seq Favorites Only / Sound Favorites Only**: that slot's picker steps through None and its favorites only
+  (a plugin already loaded stays in the list, so projects still open as saved).
+- **Send Seq to MPC**: also send the sequencer's notes out of Coupler Seq Out in Live mode.
+- **Seq Out**: the port's status. **Clip Mode**: as on RACK.
 
 ## Panels and favorites
 

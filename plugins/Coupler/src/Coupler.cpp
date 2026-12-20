@@ -53,13 +53,14 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.3.0";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.4.0";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 constexpr int kMaxEvents     = 512;     // MIDI events per slot per block
 constexpr int kChunkFrames   = 1024;    // hosted plugins never see bigger blocks than this
 constexpr int kMaxChannels   = 32;      // hosted outputs we give buffers to (we mix the first 2; Sixteen04 has 24)
 constexpr int kMaxFavorites  = 12;      // per slot (8 until 2.2.2; the 400 MB artwork budget still caps them)
+constexpr int kMaxChoices    = kMaxFavorites + 1;   // Favorites Only: the favorites + the loaded plugin
 constexpr int kPanelSteps    = kMaxFavorites + 1;   // Panel parameter: 0 = generic knobs, 1..12 = favorite position
 constexpr int kGenericPages  = 8;       // 16 knobs each
 constexpr int kMaxPages      = 8;       // pages per slot, all on its one function key
@@ -78,6 +79,9 @@ enum : int
     kQlBase = kPresetBase + kSlots,                 // 2.2.1: 16 Q-Link parameters per slot page (see QL below)
     kQlPerSlot = kMaxPages * 16,
     kClipMode = kQlBase + kSlots * kQlPerSlot,      // 2.3: Live / Record / Play (recording the sequencer as a clip)
+    kFavOnlyBase,                                   // 2.4: "Seq Favorites Only", "Sound Favorites Only"
+    kSendSeq = kFavOnlyBase + kSlots,               // 2.4: "Send Seq to MPC" (Coupler Seq Out; Record sends anyway)
+    kSeqOutStatus,                                  // 2.4: set by Coupler: is the MPC listening to Coupler Seq Out?
     kNumParams
 };
 enum ClipMode : int { cmLive = 0, cmRecord, cmPlay };
@@ -210,6 +214,12 @@ public:
         // track's MIDI input while recording) don't play twice. Play: the sequencer rests and the track's MIDI (the
         // recorded clip) plays the sound source.
         addParam(mpc::choiceParam("clip_mode", "Clip Mode", {"Live", "Record", "Play"}, 0));
+        // 2.4, appended: pickers that step through the slot's favorites only (plus whatever is loaded), whether the
+        // sequencer's notes also leave on "Coupler Seq Out" outside Record, and that port's status (SETUP page)
+        addParam(mpc::boolParam("seq_fav_only", "Seq Favorites Only", false));
+        addParam(mpc::boolParam("snd_fav_only", "Sound Favorites Only", false));
+        addParam(mpc::boolParam("send_seq", "Send Seq to MPC", false));
+        addParam(mpc::floatParam("seq_out_status", "Seq Out", 0.0f, 1.0f, 0.0f, "", 3));   // set by Coupler
 
         own_ = mpc::pluginFolder();
         plugins_ = scanPlugins(own_);
@@ -330,7 +340,7 @@ public:
         }
         slots_[0].curCount = slots_[1].curCount = 0;
         runSlot(0, padsToSound ? nullptr : track, padsToSound ? 0 : numTrack, nullptr, 0, outL, outR, n, clip != cmPlay);
-        if (clip != cmPlay)   // the sequencer's notes out of "Coupler Seq Out", for a track to record
+        if (clip == cmRecord || (clip == cmLive && getBool(kSendSeq)))   // out of "Coupler Seq Out", for a track to record
             for (int i = 0; i < slots_[0].curCount; ++i) alsa_.send(slots_[0].curOut[i]);
         runSlot(1, padsToSound ? track : nullptr, padsToSound ? numTrack : 0,
                 slots_[0].curOut, slots_[0].curCount, outL, outR, n);
@@ -367,6 +377,13 @@ public:
     void parameterChanged(int index, float plainValue) override
     {
         if (tlQuiet_) return;   // Coupler itself is writing the value (it came from the hosted plugin)
+        if (index >= kFavOnlyBase && index < kFavOnlyBase + kSlots)
+        {
+            Slot& sl = slots_[index - kFavOnlyBase];
+            const int on = plainValue >= 0.5f ? 1 : 0;
+            if (sl.favOnlySeen.exchange(on, std::memory_order_acq_rel) != on) sl.choicesDirty.store(true, std::memory_order_release);
+            return;
+        }
         if (index >= kQlBase && index < kClipMode)
         {
             // a Q-Link (or a control bound to one) moved: pass it to the proxy it stands for
@@ -397,7 +414,7 @@ public:
             {
                 // Restart the wait only when the choice itself changed: the MPC can send the same value again and
                 // again (a held Q-Link, automation, redraws), which kept the wait from ever ending (2.2.4).
-                const int choice = pluginIndexOf(plainValue);
+                const int choice = pluginIndexOf(s, plainValue);
                 if (slots_[s].pickerChoice.exchange(choice, std::memory_order_acq_rel) != choice)
                     slots_[s].pickerMovedAt.store(nowMs(), std::memory_order_release);
                 slots_[s].configDirty.store(true, std::memory_order_release);
@@ -454,6 +471,12 @@ public:
     {
         if (index >= kProxyBase && index < kPresetBase) { out = innerText(index, effGetParamDisplay); return true; }
         if (index >= kPresetBase && index < kQlBase) { out = presetText(index - kPresetBase, plainValue); return true; }
+        if (index == kSeqOutStatus)
+        {
+            const int l = alsa_.outListeners();
+            out = l > 0 ? "MPC listening" : l == 0 ? "Off: Prefs > MIDI" : (alsa_.available() ? "Port open" : "No MIDI port");
+            return true;
+        }
         if (index >= kQlBase && index < kClipMode)
         {
             const int t = qlProxy(index);
@@ -465,7 +488,7 @@ public:
             const int s = (index - kSlotBase) / kParamsPerSlot, w = (index - kSlotBase) % kParamsPerSlot;
             if (w == spPlugin)
             {
-                const int i = pluginIndexOf(plainValue);
+                const int i = pluginIndexOf(s, plainValue);
                 out = i <= 0 ? "None (" + std::to_string(plugins_.size()) + ") v" + kVersionText : plugins_[(size_t)i - 1].name;
                 return true;
             }
@@ -557,7 +580,8 @@ public:
                     sl.missingKind = kind;
                     sl.missingState = (index == 0) ? st : std::vector<uint8_t>();
                 }
-                setNormalised(slotParam((int)s, spPlugin), pickerValueOf(index));
+                rebuildChoices((int)s, index);   // the restored plugin is always in the list
+                setNormalised(slotParam((int)s, spPlugin), pickerValueOf((int)s, index));
                 if (index > 0) alsa_.beforeLoad((int)s);
                 Hosted* h = index > 0 ? load((int)s, index) : nullptr;
                 if (h && kind == 1 && !st.empty())
@@ -655,6 +679,11 @@ private:
         std::atomic<bool> configDirty{false};
         std::atomic<long long> pickerMovedAt{0}; // last time the picker's choice changed (any thread)
         std::atomic<int> pickerChoice{-1};       // the choice it changed to
+        std::atomic<int> choices[kMaxFavorites + 1] = {};   // Favorites Only list (plugin indices), see rebuildChoices
+        std::atomic<int> choiceCount{0};
+        std::atomic<bool> choicesDirty{false};
+        std::atomic<int> favOnlySeen{0};          // the switch as parameterChanged last saw it
+        bool favOnlyApplied = false;             // the switch as the picker value last reflected it (worker)
         std::atomic<bool> presetWanted{false};   // the user turned the Preset knob
         std::vector<xpl::Entry> presetFiles;     // the loaded plugin's .xpl presets, if it has no programs (uiMutex_)
         int presetFileIndex = 0;                 // the .xpl last loaded (uiMutex_)
@@ -780,16 +809,60 @@ private:
         }
     }
 
-    // Picker value (0..1) <-> 1-based index into plugins_ (0 = None).
-    int pluginIndexOf(float v) const
+    // Picker value (0..1) <-> 1-based index into plugins_ (0 = None). With "Favorites Only" on, the picker spreads
+    // over None + the slot's choice list (its favorites and whatever is loaded, A-Z) instead of every plugin.
+    bool favOnly(int s) const { return getBool(kFavOnlyBase + s) && slots_[s].choiceCount.load(std::memory_order_acquire) > 0; }
+    int pluginIndexOf(int s, float v) const
     {
+        v = mpc::clamp(v, 0.0f, 1.0f);
+        if (favOnly(s))
+        {
+            const int c = slots_[s].choiceCount.load(std::memory_order_acquire);
+            const int pos = mpc::clamp((int)std::lround(v * (float)c), 0, c);
+            return pos == 0 ? 0 : slots_[s].choices[pos - 1].load(std::memory_order_relaxed);
+        }
         const int n = (int)plugins_.size();
-        return n == 0 ? 0 : mpc::clamp((int)std::lround(mpc::clamp(v, 0.0f, 1.0f) * (float)n), 0, n);
+        return n == 0 ? 0 : mpc::clamp((int)std::lround(v * (float)n), 0, n);
     }
-    float pickerValueOf(int index) const
+    float pickerValueOf(int s, int index) const
     {
+        if (favOnly(s))
+        {
+            const int c = slots_[s].choiceCount.load(std::memory_order_acquire);
+            for (int k = 0; k < c; ++k)
+                if (slots_[s].choices[k].load(std::memory_order_relaxed) == index) return (float)(k + 1) / (float)c;
+            return 0.0f;
+        }
         const int n = (int)plugins_.size();
         return n == 0 ? 0.0f : mpc::clamp((float)index / (float)n, 0.0f, 1.0f);
+    }
+    // The slot's favorites (as the favorites file says now) plus `include`, in plugin-list order.
+    void rebuildChoices(int s, int include)
+    {
+        Favorites f;
+        { std::lock_guard<std::mutex> lk(favMutex_); f = favorites_; }
+        int n = 0;
+        for (int i = 1; i <= (int)plugins_.size() && n < kMaxChoices; ++i)
+            if (i == include || f.find(s, plugins_[(size_t)i - 1].folder)) slots_[s].choices[n++].store(i, std::memory_order_relaxed);
+        slots_[s].choiceCount.store(n, std::memory_order_release);
+    }
+    // After the list or the switch changed: put the picker where the loaded plugin is, without loading anything.
+    void resyncPicker(int s)
+    {
+        int loaded;
+        { std::lock_guard<std::mutex> lk(uiMutex_); loaded = slots_[s].loadedIndex; }
+        rebuildChoices(s, loaded);
+        // the picker's value only changes meaning when the switch flips, or when the list changes while it is on
+        const bool on = getBool(kFavOnlyBase + s);
+        if (on == slots_[s].favOnlyApplied && !on) return;
+        slots_[s].favOnlyApplied = on;
+        const int pi = slotParam(s, spPlugin);
+        tlQuiet_ = true;
+        setNormalised(pi, pickerValueOf(s, loaded));
+        tlQuiet_ = false;
+        slots_[s].pickerChoice.store(loaded, std::memory_order_release);
+        markAutomate(pi);
+        displayUpdatePending_.store(true, std::memory_order_release);
     }
     static int panelOf(float v) { return mpc::clamp((int)std::lround(mpc::clamp(v, 0.0f, 1.0f) * (kPanelSteps - 1)), 0, kPanelSteps - 1); }
     static float panelValueOf(int p) { return (float)p / (float)(kPanelSteps - 1); }
@@ -812,7 +885,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2300;
+        info.version      = 2400;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1294,6 +1367,18 @@ private:
             }
         }
         if (genericTab >= 0) tabs->items.erase(tabs->items.begin() + genericTab);
+        std::vector<json::Value> laterTabs;   // the build's pages after GEN (SETUP) go after SEQ (F2) and SOUND (F3)
+        for (size_t i = 0; i < tabs->items.size();)
+        {
+            json::Value* f = tabs->items[i].get("fnKeyIndex");
+            if (f && f->asInt() >= 2)
+            {
+                f->text = std::to_string(f->asInt() + 1);
+                laterTabs.push_back(tabs->items[i]);
+                tabs->items.erase(tabs->items.begin() + (long)i);
+            }
+            else ++i;
+        }
 
         Favorites fav;
         { std::lock_guard<std::mutex> lk(favMutex_); fav = favorites_; }
@@ -1335,6 +1420,9 @@ private:
                     for (size_t i = 0; i < qMap->items.size(); ++i)
                         if (const json::Value* t = qMap->items[i].get("Tab"))
                             if (t->asInt() == 2) { genericQ = qMap->items[i]; qMap->items.erase(qMap->items.begin() + (long)i); break; }
+                    for (json::Value& e : qMap->items)   // and their Q-Link maps with them
+                        if (json::Value* t = e.get("Tab"))
+                            if (t->asInt() >= 3) t->text = std::to_string(t->asInt() + 1);
                 }
 
         // generic page: Q-Link q -> template knob m (the GEN tab's map points at Seq P1..P16)
@@ -1481,6 +1569,7 @@ private:
                     qMap->push(std::move(e));
                 }
         }
+        for (const json::Value& t : laterTabs) m.appendTab(t);
         {
             std::lock_guard<std::mutex> lk(gSessionMutex);   // the first skin of this MPC run is the one on screen
             if (!gSessionQlKnown) { gSessionQl = table; gSessionQlKnown = true; }
@@ -1543,6 +1632,7 @@ private:
         }
         { std::lock_guard<std::mutex> lk(uiMutex_); slots_[s].favoriteNote = note; }
         syncPanel(s);
+        slots_[s].choicesDirty.store(true, std::memory_order_release);   // Favorites Only lists follow
     }
 
     void workerLoop()
@@ -1561,6 +1651,16 @@ private:
                 const int fw = sl.favoriteWanted.exchange(-1, std::memory_order_acq_rel);
                 if (fw >= 0) toggleFavorite(s, fw == 1);
                 if (sl.panelTouched.exchange(false, std::memory_order_acq_rel)) syncPanel(s);
+                if (s == 0)   // the SETUP page's "Seq Out" status follows the port
+                {
+                    const int l = alsa_.outListeners();
+                    if (l != lastListeners_) { lastListeners_ = l; markAutomate(kSeqOutStatus); displayUpdatePending_.store(true, std::memory_order_release); }
+                }
+                if (sl.choicesDirty.exchange(false, std::memory_order_acq_rel))
+                {
+                    std::lock_guard<std::mutex> loadLock(loaderMutex_);
+                    resyncPicker(s);
+                }
                 if (sl.presetWanted.exchange(false, std::memory_order_acq_rel))
                 {
                     std::lock_guard<std::mutex> loadLock(loaderMutex_);
@@ -1568,7 +1668,7 @@ private:
                 }
                 if (!sl.configDirty.exchange(false, std::memory_order_acq_rel)) continue;
                 std::lock_guard<std::mutex> loadLock(loaderMutex_);
-                const int want = pluginIndexOf(getNormalised(slotParam(s, spPlugin)));
+                const int want = pluginIndexOf(s, getNormalised(slotParam(s, spPlugin)));
                 const bool changed = want != sl.loadedIndex;
                 if (changed && !restoring_.load() && nowMs() - sl.pickerMovedAt.load(std::memory_order_acquire) < kPickerSettleMs)
                 {
@@ -1616,6 +1716,7 @@ private:
     float masterGain_ = -1.0f;
     bool lastPadsToSound_ = false;
     int lastClipMode_ = 0;
+    int lastListeners_ = -2;   // worker thread
     std::atomic<bool> displayUpdatePending_{false};
     std::atomic<uint32_t> automatePending_[kAutomateWords] = {};
     int framesSinceDisplayUpdate_ = 1 << 20;

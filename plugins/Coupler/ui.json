@@ -130,6 +130,31 @@
           "widget": "knob"
         }
       ]
+    },
+    {
+      "name": "SETUP",
+      "controls": [
+        {
+          "param": "Seq Favorites Only",
+          "widget": "switch"
+        },
+        {
+          "param": "Sound Favorites Only",
+          "widget": "switch"
+        },
+        {
+          "param": "Send Seq to MPC",
+          "widget": "switch"
+        },
+        {
+          "param": "Seq Out",
+          "widget": "knob"
+        },
+        {
+          "param": "Clip Mode",
+          "widget": "knob"
+        }
+      ]
     }
   ],
   "style": {

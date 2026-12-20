@@ -130,6 +130,7 @@ static std::string readFile(const std::string& p) { std::string s; FILE* f = std
 constexpr int kSeqPlugin = 1, kSeqFav = 4, kSeqPanel = 5, kSndPlugin = 6, kSndFav = 9, kSndPanel = 10, kPads = 11, kProxy = 12;
 constexpr int kQl = kProxy + 2048 + 2;   // Q-Link parameters: 128 per slot, 16 per page
 constexpr int kClip = kQl + 256;         // Clip Mode: Live 0, Record 0.5, Play 1
+constexpr int kSeqFavOnly = kClip + 1, kSndFavOnly = kClip + 2, kSendSeq = kClip + 3, kSeqOutStatus = kClip + 4;
 
 // "Q-Link <q>" of the Screen Mode map entry for Tab/SubTab in a Q-Links.json text, or -1.
 static int qlinkOf(const std::string& text, int tab, int sub, int q)
@@ -202,7 +203,7 @@ int main(int argc, char** argv)
     bool hasPortSeq = false;
     {
         Rack rack(lib);
-        CHECK(rack.numParams == 12 + 2048 + 2 + 256 + 1, "parameter count %d", rack.numParams);
+        CHECK(rack.numParams == 12 + 2048 + 2 + 256 + 1 + 4, "parameter count %d", rack.numParams);
         // 1. the plugin menu
         std::vector<std::string> menu;
         std::string all;
@@ -301,6 +302,28 @@ int main(int argc, char** argv)
             std::printf("INFO  Seq Preset: '%s'\n", rack.display(kSeqPreset).c_str());
         }
 
+        // 4c. Sound Favorites Only: the picker steps through None + the slot's favorites (+ what is loaded)
+        {
+            rack.fx->setParameter(rack.fx, kSndFavOnly, 1.0f);
+            settle();
+            std::vector<std::string> favMenu;
+            const float home = rack.fx->getParameter(rack.fx, kSndPlugin);
+            for (int k = 0; k <= 32; ++k)
+            {
+                rack.fx->setParameter(rack.fx, kSndPlugin, k / 32.0f);
+                const std::string d = rack.display(kSndPlugin);
+                if (favMenu.empty() || favMenu.back() != d) favMenu.push_back(d);
+            }
+            rack.fx->setParameter(rack.fx, kSndPlugin, home);
+            std::string all; for (auto& m : favMenu) all += m + " | ";
+            std::printf("INFO  Sound Source with Favorites Only: %s (picker at %.2f)\n", all.c_str(), home);
+            CHECK(favMenu.size() == 2 && favMenu[1] == "Simple Synth" && home > 0.99f, "Favorites Only lists only the favorites, and the loaded one stays chosen");
+            settle();
+            CHECK(rack.display(kSndPlugin) == "Simple Synth", "and turning it on loaded nothing else");
+            rack.fx->setParameter(rack.fx, kSndFavOnly, 0.0f);
+            settle();
+            CHECK(rack.display(kSndPlugin) == "Simple Synth", "turning it off keeps the same plugin");
+        }
         rack.fx->setParameter(rack.fx, kSeqFav, 1.0f);
         settle(); settle();
         std::printf("INFO  Seq Panel says: %s\n", rack.display(kSeqPanel).c_str());
@@ -413,11 +436,23 @@ int main(int argc, char** argv)
         void* ci = nullptr; f_ciMalloc(&ci); f_ciSet(ci, -1);
         while (f_next(mpc, ci) >= 0) if (std::string(f_ciName(ci)) == "Coupler") coupler = f_ciGet(ci);
         CHECK(coupler >= 0 && f_connect(mpc, myPort, coupler, 1) == 0, "Coupler has a Seq Out port to subscribe to");
-        rack.render(1.5, true);
-        int ons = 0;
-        for (Ev* ev = nullptr; f_input(mpc, &ev) >= 0 && ev;) if (ev->type == 6 && ev->vel > 0) ++ons;
-        std::printf("INFO  note-ons received from Coupler Seq Out: %d\n", ons);
-        CHECK(ons > 0, "the sequencer's notes come out of Coupler Seq Out (the MPC can record them on the track)");
+        auto count = [&](double secs, bool pads) {
+            rack.render(secs, true, pads);
+            int n = 0;
+            for (Ev* ev = nullptr; f_input(mpc, &ev) >= 0 && ev;) if (ev->type == 6 && ev->vel > 0) ++n;
+            return n;
+        };
+        const int live = count(1.0, false);
+        rack.fx->setParameter(rack.fx, kClip, 0.5f);   // Record
+        const int ons = count(1.5, false);
+        rack.fx->setParameter(rack.fx, kClip, 0.0f);
+        rack.fx->setParameter(rack.fx, kSendSeq, 1.0f);
+        const int sent = count(1.0, false);
+        rack.fx->setParameter(rack.fx, kSendSeq, 0.0f);
+        std::printf("INFO  note-ons out of Coupler Seq Out: Live %d, Record %d, Live with Send Seq to MPC %d\n", live, ons, sent);
+        CHECK(live == 0, "by default the sequencer only plays the sound source (nothing leaves Coupler)");
+        CHECK(ons > 0, "Clip Mode Record: the sequencer's notes come out of Coupler Seq Out (the MPC can record them)");
+        CHECK(sent > 0, "Send Seq to MPC: the notes come out in Live mode too");
         rack.fx->setParameter(rack.fx, kClip, 1.0f);
         rack.render(0.3, true);
         for (Ev* ev = nullptr; f_input(mpc, &ev) >= 0 && ev;) {}

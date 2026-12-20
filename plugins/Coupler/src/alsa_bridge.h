@@ -155,6 +155,9 @@ public:
     // them as a track's MIDI). Dropped if the queue is full or ALSA is not there.
     void send(const mpc::MidiEvent& e) { if (available_.load(std::memory_order_relaxed)) outRing_.push(e); }
 
+    // How many subscribers read Coupler Seq Out (the MPC, once its input is enabled); -1 if unknown.
+    int outListeners() const { return outListeners_.load(std::memory_order_relaxed); }
+
     // Audio thread: the events received for a slot since the last call.
     bool pop(int slot, mpc::MidiEvent& e) { return slot >= 0 && slot < kMaxSlots && rings_[slot].pop(e); }
 
@@ -204,6 +207,8 @@ private:
     unsigned (*f_piGetCapability)(const void*) = nullptr;
     int  (*f_queryNextPort)(snd_seq_t*, void*) = nullptr;
     int  (*f_outputDirect)(snd_seq_t*, SeqEvent*) = nullptr;   // optional: no Seq Out without it
+    int  (*f_getPortInfo)(snd_seq_t*, int, void*) = nullptr;   // optional: Seq Out status
+    int  (*f_piGetReadUse)(const void*) = nullptr;             // optional
 
     template <typename F> bool sym(void* lib, F& f, const char* n) { f = reinterpret_cast<F>(dlsym(lib, n)); return f != nullptr; }
 
@@ -224,6 +229,8 @@ private:
                && sym(lib_, f_queryNextPort, "snd_seq_query_next_port");
         sym(lib_, f_ciGetPid, "snd_seq_client_info_get_pid");   // optional
         sym(lib_, f_outputDirect, "snd_seq_event_output_direct");   // optional
+        sym(lib_, f_getPortInfo, "snd_seq_get_port_info");           // optional
+        sym(lib_, f_piGetReadUse, "snd_seq_port_info_get_read_use"); // optional
         if (!ok) return false;
         if (f_open(&seq_, "default", f_outputDirect ? kSeqOpenDuplex : kSeqOpenInput, 0) < 0) { seq_ = nullptr; return false; }
         f_setName(seq_, name_.c_str());
@@ -394,6 +401,15 @@ private:
         }
     }
 
+    void updateListeners()
+    {
+        if (outPort_ < 0 || !f_getPortInfo || !f_piGetReadUse) { outListeners_.store(-1); return; }
+        void* pi = nullptr;
+        if (f_piMalloc(&pi) < 0 || !pi) return;
+        if (f_getPortInfo(seq_, outPort_, pi) >= 0) outListeners_.store(f_piGetReadUse(pi));
+        f_piFree(pi);
+    }
+
     // Send what the audio thread queued, straight to whoever subscribed to Seq Out (the MPC).
     void writeEvents()
     {
@@ -447,7 +463,7 @@ private:
             readEvents();
             writeEvents();
             const auto now = std::chrono::steady_clock::now();
-            if (now - lastScan > std::chrono::milliseconds(200)) { scan(); lastScan = now; }
+            if (now - lastScan > std::chrono::milliseconds(200)) { scan(); updateListeners(); lastScan = now; }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         f_close(seq_);
@@ -474,6 +490,7 @@ private:
     std::atomic<int> clientSlot_[256];
     MidiRing rings_[kMaxSlots];
     MidiRing outRing_;   // audio thread -> Seq Out
+    std::atomic<int> outListeners_{-1};
 };
 
 } // namespace lanes

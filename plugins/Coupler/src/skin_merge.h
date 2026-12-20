@@ -365,6 +365,9 @@ public:
         }
     }
 
+    // Add a tab after the slots' tabs (a host page that sits on a later function key).
+    void appendTab(const Value& tab) { if (Value* pd = out_.get("pageData")) if (Value* t = pd->get("tabs")) t->push(tab); }
+
     std::string result() const { return json::write(out_); }
 
 private:
