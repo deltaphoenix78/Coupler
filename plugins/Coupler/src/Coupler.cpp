@@ -53,7 +53,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.4.2";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.4.3";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -71,6 +71,7 @@ constexpr int kGenericPages  = 8;       // 16 knobs each
 constexpr int kMaxPages      = 8;       // pages per slot on its own function key (these have Q-Link parameters)
 constexpr int kMaxAllPages   = 16;      // 2.4.1: a favorite's pages 9-16 go on F5 (Sequencer) / F6 (Sound Source)
 constexpr int kMaxTabs       = 32;      // the MPC's limit for one skin
+constexpr int kPickerDetents = 32;      // a picker knob has at least about this many detents (short lists get several per choice)
 constexpr int kPickerSettleMs = 2000;     // load a plugin only once the picker has rested this long (turning stays smooth)
 constexpr double kArtBudgetMB = 400.0;  // decoded pictures of all favorite panels together
 
@@ -480,9 +481,12 @@ public:
     {
         if (index != slotParam(0, spPlugin) && index != slotParam(1, spPlugin)) return false;
         const int s = index == slotParam(0, spPlugin) ? 0 : 1;
-        // Favorites Only: one detent per favorite. Reporting the whole list here made the knob need several
-        // detents per favorite, unevenly, which felt jerky with few favorites (2.4.1).
-        lo = 0; hi = favOnly(s) ? slots_[s].choiceCount.load(std::memory_order_acquire) : (int)plugins_.size();
+        // A few detents per choice when the list is short, so the pointer glides instead of leaping a quarter turn
+        // per favorite (2.4.3, his call), and one per choice for long lists. Choice k sits at step k * per, so the
+        // picker's own values (pickerValueOf) stay on the grid; pluginIndexOf rounds to the nearest choice.
+        const int n = favOnly(s) ? slots_[s].choiceCount.load(std::memory_order_acquire) : (int)plugins_.size();
+        const int per = n > 0 ? std::max(1, kPickerDetents / n) : 1;
+        lo = 0; hi = n * per;
         return hi > 0;
     }
 
@@ -921,7 +925,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2402;
+        info.version      = 2403;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;

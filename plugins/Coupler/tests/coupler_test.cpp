@@ -8,6 +8,7 @@
 // Run:   ./coupler_test "<drive>/VST2 Plugins/deltaphoenix78 - VST - Coupler/VST/native/coupler.so"
 #include "mpc_vst2_abi.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -224,8 +225,9 @@ int main(int argc, char** argv)
             std::memset(&pp, 0, sizeof pp);
             rack.fx->dispatcher(rack.fx, effGetParameterProperties, kSndPlugin, 0, &pp, 0.0f);
             std::printf("INFO  Sound Source picker steps: %d..%d (flags %d)\n", pp.minInteger, pp.maxInteger, pp.flags);
-            CHECK((pp.flags & kVstParameterUsesIntStep) && pp.minInteger == 0 && pp.maxInteger + 1 == (int)menu.size(),
-                  "the pickers report one step per plugin (one Q-Link detent each)");
+            const int n = (int)menu.size() - 1;
+            CHECK((pp.flags & kVstParameterUsesIntStep) && pp.minInteger == 0 && pp.maxInteger == n * std::max(1, 32 / n),
+                  "the pickers report even steps, at least about 32 (one or more Q-Link detents per plugin)");
         }
         // 2. sequencer -> sound source, no track MIDI
         CHECK(rack.choose("Sequencer", "Pulse Seq", 64), "load Pulse Seq as the sequencer");
@@ -322,8 +324,19 @@ int main(int argc, char** argv)
                 VstParameterProperties pp;
                 std::memset(&pp, 0, sizeof pp);
                 rack.fx->dispatcher(rack.fx, effGetParameterProperties, kSndPlugin, 0, &pp, 0.0f);
-                CHECK((pp.flags & kVstParameterUsesIntStep) && pp.maxInteger + 1 == (int)favMenu.size(),
-                      "with Favorites Only the picker has one step per favorite (%d..%d)", pp.minInteger, pp.maxInteger);
+                const int c = (int)favMenu.size() - 1;
+                CHECK((pp.flags & kVstParameterUsesIntStep) && c > 0 && pp.maxInteger == c * std::max(1, 32 / c),
+                      "with Favorites Only the picker has a few even steps per favorite (%d..%d)", pp.minInteger, pp.maxInteger);
+                // every step lands on a choice, and they come in order, evenly
+                int changes = 0; std::string last;
+                for (int i = 0; i <= pp.maxInteger; ++i)
+                {
+                    rack.fx->setParameter(rack.fx, kSndPlugin, (float)i / (float)pp.maxInteger);
+                    const std::string d = rack.display(kSndPlugin);
+                    if (d != last) { ++changes; last = d; }
+                }
+                rack.fx->setParameter(rack.fx, kSndPlugin, home);
+                CHECK(changes == (int)favMenu.size(), "turning it step by step passes each choice once (%d)", changes);
             }
             settle();
             CHECK(rack.display(kSndPlugin) == "Simple Synth", "and turning it on loaded nothing else");
