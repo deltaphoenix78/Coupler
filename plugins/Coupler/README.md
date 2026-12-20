@@ -12,7 +12,7 @@ on. Instrument only: it does not run on the MPC Sample.
 1. Copy `deltaphoenix78 - VST - Coupler` into a `VST2 Plugins` folder on any drive, and restart the MPC.
 2. Add **Coupler** to a track. On **RACK** (F1) turn **Sequencer** and **Sound Source** to pick plugins. The lists
    hold every synth and sequencer in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads
-   `None (N) v2.2.5`: N plugins found, and the version that is running.
+   `None (N) v2.3.0`: N plugins found, and the version that is running.
 3. Press play. The sequencer's notes go to the sound source, whether the sequencer sends them as VST MIDI or on its own
    ALSA MIDI port (STROBE, Euclid, Acid, Sixteen04...).
 4. **Pads**: the track's notes (pads, keys, a recorded clip) go to the sequencer, which many use to transpose or
@@ -22,6 +22,21 @@ on. Instrument only: it does not run on the MPC Sample.
    has them, otherwise the `.xpl` files in its `Presets/` folder (the MPC's preset bar at the top only lists
    Coupler's presets, which save the whole pairing). Presets a player saved on the MPC for that plugin are not listed.
 7. **Seq Level / Sound Level** and **Mute** set each plugin's volume (some sequencers make their own sound).
+
+## Recording the sequencer as a clip (Clip Mode, Coupler Seq Out)
+
+The MPC records a track's MIDI input, not what a plugin plays inside itself. So Coupler sends the sequencer's notes
+out of its own MIDI port, **Coupler Seq Out**, which the MPC lists as a MIDI input.
+
+1. Once: **Menu → Preferences → MIDI**, find **Coupler Seq Out** and turn on **Enable Track**.
+2. On the Coupler track, set the **MIDI input** to **Coupler Seq Out**.
+3. On RACK set **Clip Mode** to **Record** (the track's MIDI is ignored, so the notes coming back in don't play
+   twice) and record a clip as usual. The clip gets the sequencer's notes.
+4. Set **Clip Mode** to **Play**: the sequencer rests and the clip plays the sound source.
+5. **Live** (the default) is the normal mode: pads go to the sequencer.
+
+The notes leave once per audio block, so they can be a few milliseconds off the grid; quantise the clip if needed.
+Several Couplers each open a port called "Coupler Seq Out".
 
 ## Panels and favorites
 

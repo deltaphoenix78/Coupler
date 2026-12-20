@@ -129,6 +129,7 @@ static std::string readFile(const std::string& p) { std::string s; FILE* f = std
 
 constexpr int kSeqPlugin = 1, kSeqFav = 4, kSeqPanel = 5, kSndPlugin = 6, kSndFav = 9, kSndPanel = 10, kPads = 11, kProxy = 12;
 constexpr int kQl = kProxy + 2048 + 2;   // Q-Link parameters: 128 per slot, 16 per page
+constexpr int kClip = kQl + 256;         // Clip Mode: Live 0, Record 0.5, Play 1
 
 // "Q-Link <q>" of the Screen Mode map entry for Tab/SubTab in a Q-Links.json text, or -1.
 static int qlinkOf(const std::string& text, int tab, int sub, int q)
@@ -201,7 +202,7 @@ int main(int argc, char** argv)
     bool hasPortSeq = false;
     {
         Rack rack(lib);
-        CHECK(rack.numParams == 12 + 2048 + 2 + 256, "parameter count %d", rack.numParams);
+        CHECK(rack.numParams == 12 + 2048 + 2 + 256 + 1, "parameter count %d", rack.numParams);
         // 1. the plugin menu
         std::vector<std::string> menu;
         std::string all;
@@ -337,6 +338,29 @@ int main(int argc, char** argv)
         CHECK(padRms > 0.01, "no sequencer: the pads play the sound source");
     }
     {
+        // 6b. Clip Mode: Play rests the sequencer and lets the track (the clip) play the sound source; Record ignores it
+        Rack rack(lib);
+        CHECK(rack.choose("Sequencer", "Pulse Seq", 64) && rack.choose("Sound Source", "Simple Synth", 64), "load Pulse Seq and Simple Synth");
+        settle();
+        rack.render(0.2);
+        rack.fx->setParameter(rack.fx, kClip, 1.0f);
+        std::printf("INFO  Clip Mode: %s\n", rack.display(kClip).c_str());
+        rack.render(0.3);
+        const double playQuiet = rack.render(1.0);
+        const double playPads = rack.render(2.0, false, true);
+        CHECK(rack.display(kClip) == "Play", "Clip Mode shows Play");
+        rack.fx->setParameter(rack.fx, kClip, 0.5f);
+        std::printf("INFO  Clip Mode: %s\n", rack.display(kClip).c_str());
+        CHECK(rack.display(kClip) == "Record", "Clip Mode shows Record");
+        rack.render(0.3);
+        const double rec = rack.render(2.0);
+        std::printf("INFO  Play: no clip %.5f, clip notes %.4f; Record: sequencer %.4f\n", playQuiet, playPads, rec);
+        CHECK(playQuiet < 0.001, "Clip Mode Play: the sequencer rests");
+        CHECK(playPads > 0.01, "Clip Mode Play: the track's notes (the recorded clip) play the sound source");
+        CHECK(rec > 0.01, "Clip Mode Record: the sequencer keeps playing the sound source");
+        rack.fx->setParameter(rack.fx, kClip, 0.0f);
+    }
+    {
         // 7. swapping plugins while audio runs
         Rack rack(lib);
         std::atomic<bool> run{true};
@@ -365,6 +389,43 @@ int main(int argc, char** argv)
     }
     else
         std::printf("SKIP  ALSA-port sequencer test (Port Seq not installed)\n");
+    if (hasPortSeq)
+    {
+        // 8b. "Coupler Seq Out": the sequencer's notes leave on Coupler's own ALSA port, where the MPC can record them
+        struct Ev { uint8_t type, flags, tag, queue; uint32_t time[2]; uint8_t sc, sp, dc, dp; uint8_t ch, note, vel, off; uint32_t dur; uint32_t pad; };
+        void* asound = dlopen("libasound.so.2", RTLD_NOW);   // the test stand-in, already loaded by Coupler
+        auto f_open = (int (*)(void**, const char*, int, int))dlsym(asound, "snd_seq_open");
+        auto f_port = (int (*)(void*, const char*, unsigned, unsigned))dlsym(asound, "snd_seq_create_simple_port");
+        auto f_connect = (int (*)(void*, int, int, int))dlsym(asound, "snd_seq_connect_from");
+        auto f_input = (int (*)(void*, Ev**))dlsym(asound, "snd_seq_event_input");
+        auto f_ciMalloc = (int (*)(void**))dlsym(asound, "snd_seq_client_info_malloc");
+        auto f_ciSet = (void (*)(void*, int))dlsym(asound, "snd_seq_client_info_set_client");
+        auto f_ciGet = (int (*)(void*))dlsym(asound, "snd_seq_client_info_get_client");
+        auto f_ciName = (const char* (*)(void*))dlsym(asound, "snd_seq_client_info_get_name");
+        auto f_next = (int (*)(void*, void*))dlsym(asound, "snd_seq_query_next_client");
+        Rack rack(lib);
+        CHECK(rack.choose("Sequencer", "Pulse Seq", 64) && rack.choose("Sound Source", "Simple Synth", 64), "load Pulse Seq (VST MIDI out) and Simple Synth");
+        settle();
+        void* mpc = nullptr;
+        f_open(&mpc, "default", 3, 0);
+        const int myPort = f_port(mpc, "In", 2 | 64, 2);
+        int coupler = -1;
+        void* ci = nullptr; f_ciMalloc(&ci); f_ciSet(ci, -1);
+        while (f_next(mpc, ci) >= 0) if (std::string(f_ciName(ci)) == "Coupler") coupler = f_ciGet(ci);
+        CHECK(coupler >= 0 && f_connect(mpc, myPort, coupler, 1) == 0, "Coupler has a Seq Out port to subscribe to");
+        rack.render(1.5, true);
+        int ons = 0;
+        for (Ev* ev = nullptr; f_input(mpc, &ev) >= 0 && ev;) if (ev->type == 6 && ev->vel > 0) ++ons;
+        std::printf("INFO  note-ons received from Coupler Seq Out: %d\n", ons);
+        CHECK(ons > 0, "the sequencer's notes come out of Coupler Seq Out (the MPC can record them on the track)");
+        rack.fx->setParameter(rack.fx, kClip, 1.0f);
+        rack.render(0.3, true);
+        for (Ev* ev = nullptr; f_input(mpc, &ev) >= 0 && ev;) {}
+        rack.render(1.0, true, true);
+        int playOns = 0;
+        for (Ev* ev = nullptr; f_input(mpc, &ev) >= 0 && ev;) if (ev->type == 6 && ev->vel > 0) ++playOns;
+        CHECK(playOns == 0, "in Clip Mode Play nothing goes out (the clip plays the sound source instead)");
+    }
     if (const char* extra = std::getenv("COUPLER_EXTRA_SEQ"))
     {
         // 9. a real community sequencer and synth built for this computer

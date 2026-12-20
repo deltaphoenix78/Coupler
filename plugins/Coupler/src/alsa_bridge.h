@@ -60,7 +60,8 @@ static_assert(sizeof(SeqEvent) == 28, "snd_seq_event_t layout");
 
 enum : int
 {
-    kSeqOpenInput = 2,
+    kSeqOpenOutput = 1, kSeqOpenInput = 2, kSeqOpenDuplex = 3,
+    kSeqQueueDirect = 253, kSeqAddressSubscribers = 254, kSeqAddressUnknown = 253,
     kSeqEvNote = 5, kSeqEvNoteOn = 6, kSeqEvNoteOff = 7, kSeqEvKeyPress = 8,
     kSeqEvController = 10, kSeqEvPgmChange = 11, kSeqEvChanPress = 12, kSeqEvPitchBend = 13,
     kSeqCapRead = 1 << 0, kSeqCapWrite = 1 << 1, kSeqCapSubsRead = 1 << 5, kSeqCapSubsWrite = 1 << 6,
@@ -150,6 +151,10 @@ public:
         w.forget = true;   // the bridge thread drops this slot's old clients
     }
 
+    // Audio thread: send an event out of Coupler's own "Seq Out" port (the sequencer's notes, so the MPC can record
+    // them as a track's MIDI). Dropped if the queue is full or ALSA is not there.
+    void send(const mpc::MidiEvent& e) { if (available_.load(std::memory_order_relaxed)) outRing_.push(e); }
+
     // Audio thread: the events received for a slot since the last call.
     bool pop(int slot, mpc::MidiEvent& e) { return slot >= 0 && slot < kMaxSlots && rings_[slot].pop(e); }
 
@@ -198,6 +203,7 @@ private:
     int  (*f_piGetPort)(const void*) = nullptr;
     unsigned (*f_piGetCapability)(const void*) = nullptr;
     int  (*f_queryNextPort)(snd_seq_t*, void*) = nullptr;
+    int  (*f_outputDirect)(snd_seq_t*, SeqEvent*) = nullptr;   // optional: no Seq Out without it
 
     template <typename F> bool sym(void* lib, F& f, const char* n) { f = reinterpret_cast<F>(dlsym(lib, n)); return f != nullptr; }
 
@@ -217,11 +223,15 @@ private:
                && sym(lib_, f_piGetPort, "snd_seq_port_info_get_port") && sym(lib_, f_piGetCapability, "snd_seq_port_info_get_capability")
                && sym(lib_, f_queryNextPort, "snd_seq_query_next_port");
         sym(lib_, f_ciGetPid, "snd_seq_client_info_get_pid");   // optional
+        sym(lib_, f_outputDirect, "snd_seq_event_output_direct");   // optional
         if (!ok) return false;
-        if (f_open(&seq_, "default", kSeqOpenInput, 0) < 0) { seq_ = nullptr; return false; }
+        if (f_open(&seq_, "default", f_outputDirect ? kSeqOpenDuplex : kSeqOpenInput, 0) < 0) { seq_ = nullptr; return false; }
         f_setName(seq_, name_.c_str());
         port_ = f_createPort(seq_, "In", kSeqCapWrite | kSeqCapSubsWrite, kSeqTypeMidiGeneric | kSeqTypeApplication);
         if (port_ < 0) return false;
+        // "Seq Out": the MPC lists it as a MIDI input ("Coupler Seq Out"), so a track can record the sequencer
+        if (f_outputDirect)
+            outPort_ = f_createPort(seq_, "Seq Out", kSeqCapRead | kSeqCapSubsRead, kSeqTypeMidiGeneric | kSeqTypeApplication);
         myClient_ = f_clientId(seq_);
         f_nonblock(seq_, 1);
         return true;
@@ -304,6 +314,7 @@ private:
         for (const ClientInfo& c : clients)
         {
             if (c.id == myClient_ || c.id < 0 || c.id > 255 || clientSlot_[c.id].load() >= 0) continue;
+            if (c.name == name_) continue;   // another Coupler in this MPC: never take its Seq Out as a sequencer
             if (c.pid > 0 && !ourThread(c.pid, myPid)) continue;        // another program
             const std::string cname = lower(c.name);
             int best = -1;
@@ -383,6 +394,35 @@ private:
         }
     }
 
+    // Send what the audio thread queued, straight to whoever subscribed to Seq Out (the MPC).
+    void writeEvents()
+    {
+        mpc::MidiEvent e;
+        while (outRing_.pop(e))
+        {
+            if (outPort_ < 0 || !f_outputDirect) continue;
+            SeqEvent ev;
+            std::memset(&ev, 0, sizeof ev);
+            ev.queue = (uint8_t)kSeqQueueDirect;
+            ev.source.port = (uint8_t)outPort_;
+            ev.dest.client = (uint8_t)kSeqAddressSubscribers;
+            ev.dest.port = (uint8_t)kSeqAddressUnknown;
+            const uint8_t hi = e.data[0] & 0xF0, ch = e.data[0] & 0x0F;
+            switch (hi)
+            {
+                case 0x90: ev.type = e.data[2] ? kSeqEvNoteOn : kSeqEvNoteOff; ev.data.note.channel = ch; ev.data.note.note = e.data[1]; ev.data.note.velocity = e.data[2]; break;
+                case 0x80: ev.type = kSeqEvNoteOff; ev.data.note.channel = ch; ev.data.note.note = e.data[1]; ev.data.note.velocity = e.data[2]; break;
+                case 0xA0: ev.type = kSeqEvKeyPress; ev.data.note.channel = ch; ev.data.note.note = e.data[1]; ev.data.note.velocity = e.data[2]; break;
+                case 0xB0: ev.type = kSeqEvController; ev.data.control.channel = ch; ev.data.control.param = e.data[1]; ev.data.control.value = e.data[2]; break;
+                case 0xC0: ev.type = kSeqEvPgmChange; ev.data.control.channel = ch; ev.data.control.value = e.data[1]; break;
+                case 0xD0: ev.type = kSeqEvChanPress; ev.data.control.channel = ch; ev.data.control.value = e.data[1]; break;
+                case 0xE0: ev.type = kSeqEvPitchBend; ev.data.control.channel = ch; ev.data.control.value = ((int)e.data[2] << 7 | e.data[1]) - 8192; break;
+                default: continue;
+            }
+            f_outputDirect(seq_, &ev);
+        }
+    }
+
     void run()
     {
         if (!openAlsa())
@@ -405,6 +445,7 @@ private:
                 if (snapshotDone_.load() < req) { takeSnapshot(); snapshotDone_.store(req); }
             }
             readEvents();
+            writeEvents();
             const auto now = std::chrono::steady_clock::now();
             if (now - lastScan > std::chrono::milliseconds(200)) { scan(); lastScan = now; }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -417,6 +458,7 @@ private:
     void* lib_ = nullptr;
     snd_seq_t* seq_ = nullptr;
     int port_ = -1;
+    int outPort_ = -1;
     int myClient_ = -1;
 #endif
 
@@ -431,6 +473,7 @@ private:
     std::atomic<uint64_t> snapshotDone_{0};
     std::atomic<int> clientSlot_[256];
     MidiRing rings_[kMaxSlots];
+    MidiRing outRing_;   // audio thread -> Seq Out
 };
 
 } // namespace lanes

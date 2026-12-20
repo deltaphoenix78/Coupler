@@ -48,7 +48,10 @@
           "param": "Pads to Sound",
           "widget": "switch"
         },
-        "empty",
+        {
+          "param": "Clip Mode",
+          "widget": "knob"
+        },
         {
           "param": "Seq Preset",
           "widget": "knob"

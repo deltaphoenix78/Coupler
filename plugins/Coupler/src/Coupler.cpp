@@ -53,7 +53,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.2.5";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.3.0";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 constexpr int kMaxEvents     = 512;     // MIDI events per slot per block
@@ -77,8 +77,10 @@ enum : int
     kPresetBase = kProxyBase + kSlots * kProxies,   // 2.2: "Seq Preset", "Sound Preset" (the hosted plugin's programs)
     kQlBase = kPresetBase + kSlots,                 // 2.2.1: 16 Q-Link parameters per slot page (see QL below)
     kQlPerSlot = kMaxPages * 16,
-    kNumParams = kQlBase + kSlots * kQlPerSlot
+    kClipMode = kQlBase + kSlots * kQlPerSlot,      // 2.3: Live / Record / Play (recording the sequencer as a clip)
+    kNumParams
 };
+enum ClipMode : int { cmLive = 0, cmRecord, cmPlay };
 inline int slotParam(int slot, int which) { return kSlotBase + slot * kParamsPerSlot + which; }
 inline int proxyParam(int slot, int k) { return kProxyBase + slot * kProxies + k; }
 
@@ -197,11 +199,17 @@ public:
         for (int s = 0; s < kSlots; ++s)
             addParam(mpc::floatParam((std::string(kSlotId[s]) + "_preset").c_str(), (std::string(kSlotShort[s]) + " Preset").c_str(),
                                      0.0f, 1.0f, 0.0f, "", 3));
+        // (2.3's Clip Mode is appended after the Q-Link parameters below)
         // 2.2.1, appended: the Q-Link parameters, 16 per page ("Seq Q1".."Seq Q128"); their names follow their target
         for (int s = 0; s < kSlots; ++s)
             for (int k = 0; k < kQlPerSlot; ++k)
                 addParam(mpc::floatParam((std::string(kSlotId[s]) + "_q" + std::to_string(k + 1)).c_str(),
                                          (std::string(kSlotShort[s]) + " Q" + std::to_string(k + 1)).c_str(), 0.0f, 1.0f, 0.0f, "", 3));
+        // 2.3, appended. Live: the sequencer plays the sound source and the pads go to the sequencer. Record: the
+        // same, but the track's MIDI is ignored, so the sequencer's notes coming back from "Coupler Seq Out" (the
+        // track's MIDI input while recording) don't play twice. Play: the sequencer rests and the track's MIDI (the
+        // recorded clip) plays the sound source.
+        addParam(mpc::choiceParam("clip_mode", "Clip Mode", {"Live", "Record", "Play"}, 0));
 
         own_ = mpc::pluginFolder();
         plugins_ = scanPlugins(own_);
@@ -308,16 +316,23 @@ public:
         }
 
         // 3. Route: pads go to the sequencer, unless "Pads to Sound" is on or there is no sequencer.
+        //    Clip Mode Record ignores the track's MIDI; Play rests the sequencer and sends the track's MIDI to the sound.
+        const int clip = mpc::clamp(getInt(kClipMode), 0, 2);
         const bool hasSeq = slots_[0].active.load(std::memory_order_acquire) != nullptr;
-        const bool padsToSound = getBool(kPadsToSound) || !hasSeq;
-        if (padsToSound != lastPadsToSound_)
+        const bool padsToSound = getBool(kPadsToSound) || !hasSeq || clip == cmPlay;
+        const mpc::MidiEvent* track = clip == cmRecord ? nullptr : ctx.midi;
+        const int numTrack = clip == cmRecord ? 0 : ctx.numMidiEvents;
+        if (padsToSound != lastPadsToSound_ || clip != lastClipMode_)
         {
             slots_[0].notesOffPending = slots_[1].notesOffPending = true;
             lastPadsToSound_ = padsToSound;
+            lastClipMode_ = clip;
         }
         slots_[0].curCount = slots_[1].curCount = 0;
-        runSlot(0, padsToSound ? nullptr : ctx.midi, padsToSound ? 0 : ctx.numMidiEvents, nullptr, 0, outL, outR, n);
-        runSlot(1, padsToSound ? ctx.midi : nullptr, padsToSound ? ctx.numMidiEvents : 0,
+        runSlot(0, padsToSound ? nullptr : track, padsToSound ? 0 : numTrack, nullptr, 0, outL, outR, n, clip != cmPlay);
+        if (clip != cmPlay)   // the sequencer's notes out of "Coupler Seq Out", for a track to record
+            for (int i = 0; i < slots_[0].curCount; ++i) alsa_.send(slots_[0].curOut[i]);
+        runSlot(1, padsToSound ? track : nullptr, padsToSound ? numTrack : 0,
                 slots_[0].curOut, slots_[0].curCount, outL, outR, n);
 
         const float master = dbToGain(get(kMaster));
@@ -352,7 +367,7 @@ public:
     void parameterChanged(int index, float plainValue) override
     {
         if (tlQuiet_) return;   // Coupler itself is writing the value (it came from the hosted plugin)
-        if (index >= kQlBase && index < kNumParams)
+        if (index >= kQlBase && index < kClipMode)
         {
             // a Q-Link (or a control bound to one) moved: pass it to the proxy it stands for
             const int s = (index - kQlBase) / kQlPerSlot, r = (index - kQlBase) % kQlPerSlot;
@@ -397,7 +412,7 @@ public:
 
     bool formatName(int index, std::string& out) override
     {
-        if (index >= kQlBase && index < kNumParams)
+        if (index >= kQlBase && index < kClipMode)
         {
             const int s = (index - kQlBase) / kQlPerSlot, r = (index - kQlBase) % kQlPerSlot;
             std::lock_guard<std::mutex> lk(uiMutex_);
@@ -424,7 +439,7 @@ public:
 
     bool formatLabel(int index, std::string& out) override
     {
-        if (index >= kQlBase && index < kNumParams)
+        if (index >= kQlBase && index < kClipMode)
         {
             const int t = qlProxy(index);
             out = t >= 0 ? innerText(t, effGetParamLabel) : std::string();
@@ -439,7 +454,7 @@ public:
     {
         if (index >= kProxyBase && index < kPresetBase) { out = innerText(index, effGetParamDisplay); return true; }
         if (index >= kPresetBase && index < kQlBase) { out = presetText(index - kPresetBase, plainValue); return true; }
-        if (index >= kQlBase && index < kNumParams)
+        if (index >= kQlBase && index < kClipMode)
         {
             const int t = qlProxy(index);
             out = t >= 0 ? innerText(t, effGetParamDisplay) : std::string();
@@ -674,11 +689,12 @@ private:
     void markAutomate(int i) { automatePending_[i / 32].fetch_or(1u << (i % 32), std::memory_order_acq_rel); }
 
     // Run one slot: feed it `a` (pads) and `b` (the sequencer's notes), mix its audio, capture its MIDI out.
-    void runSlot(int s, const mpc::MidiEvent* a, int na, const mpc::MidiEvent* b, int nb, float* outL, float* outR, int n)
+    // run = false: the slot rests (Clip Mode Play for the sequencer): not processed, its port drained, no output.
+    void runSlot(int s, const mpc::MidiEvent* a, int na, const mpc::MidiEvent* b, int nb, float* outL, float* outR, int n, bool run = true)
     {
         Slot& sl = slots_[s];
         Hosted* h = sl.active.load(std::memory_order_acquire);
-        if (!h)
+        if (!h || !run)
         {
             sl.held.clear(); sl.notesOffPending = false;
             for (mpc::MidiEvent stale; alsa_.pop(s, stale);) {}
@@ -796,7 +812,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2205;
+        info.version      = 2300;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1599,6 +1615,7 @@ private:
     std::atomic<int> block_{512};
     float masterGain_ = -1.0f;
     bool lastPadsToSound_ = false;
+    int lastClipMode_ = 0;
     std::atomic<bool> displayUpdatePending_{false};
     std::atomic<uint32_t> automatePending_[kAutomateWords] = {};
     int framesSinceDisplayUpdate_ = 1 << 20;
