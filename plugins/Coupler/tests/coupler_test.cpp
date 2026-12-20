@@ -132,6 +132,7 @@ constexpr int kSeqPlugin = 1, kSeqFav = 4, kSeqPanel = 5, kSndPlugin = 6, kSndFa
 constexpr int kQl = kProxy + 2048 + 2;   // Q-Link parameters: 128 per slot, 16 per page
 constexpr int kClip = kQl + 256;         // Clip Mode: Live 0, Record 0.5, Play 1
 constexpr int kSeqFavOnly = kClip + 1, kSndFavOnly = kClip + 2, kSendSeq = kClip + 3, kSeqOutStatus = kClip + 4;
+constexpr int kSeqLock = kClip + 5 + 1536, kSndLock = kSeqLock + 1, kSeqList = kSeqLock + 2;   // 2.5
 
 // "Q-Link <q>" of the Screen Mode map entry for Tab/SubTab in a Q-Links.json text, or -1.
 static int qlinkOf(const std::string& text, int tab, int sub, int q)
@@ -204,7 +205,28 @@ int main(int argc, char** argv)
     bool hasPortSeq = false;
     {
         Rack rack(lib);
-        CHECK(rack.numParams == 12 + 2048 + 2 + 256 + 1 + 4 + 1536, "parameter count %d", rack.numParams);
+        CHECK(rack.numParams == 12 + 2048 + 2 + 256 + 1 + 4 + 1536 + 3, "parameter count %d", rack.numParams);
+        // 2.5: the Sequencer picker lists only plugins that can send MIDI by default; the tests below use them all
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));   // the worker checks the plugins
+            std::vector<std::string> seqMenu;
+            for (int k = 0; k <= 64; ++k)
+            {
+                rack.fx->setParameter(rack.fx, kSeqPlugin, k / 64.0f);
+                const std::string d = rack.display(kSeqPlugin);
+                if (seqMenu.empty() || seqMenu.back() != d) seqMenu.push_back(d);
+            }
+            std::string txt;
+            for (const std::string& m : seqMenu) txt += m + " | ";
+            std::printf("INFO  Sequencer menu (Seq List: Sequencers): %s\n", txt.c_str());
+            const bool synths = txt.find("Simple Synth") != std::string::npos || txt.find("aardvark") != std::string::npos;
+            CHECK(!synths && txt.find("Port Seq") != std::string::npos && rack.display(kSeqList) == "Sequencers",
+                  "Seq List 'Sequencers' lists the plugins that open an ALSA MIDI port, not the synths");
+            CHECK(rack.display(kSndPlugin).rfind("None", 0) == 0, "(the Sound Source list is not filtered)");
+            rack.fx->setParameter(rack.fx, kSeqPlugin, 0.0f);
+            rack.fx->setParameter(rack.fx, kSeqList, 1.0f);
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
         // 1. the plugin menu
         std::vector<std::string> menu;
         std::string all;
@@ -237,6 +259,17 @@ int main(int argc, char** argv)
         const double rms = rack.render(2.0);
         std::printf("INFO  output RMS sequencer -> sound source: %.4f\n", rms);
         CHECK(rms > 0.01, "the sound source plays the sequencer's notes");
+
+        // 2b. Seq Lock: the picker springs back and nothing else loads
+        {
+            rack.fx->setParameter(rack.fx, kSeqLock, 1.0f);
+            const bool moved = rack.choose("Sequencer", "Simple Synth", 64);
+            settle();
+            rack.render(0.05);
+            std::printf("INFO  locked Sequencer after turning to Simple Synth: %s\n", rack.display(kSeqPlugin).c_str());
+            CHECK(moved && rack.display(kSeqPlugin) == "Pulse Seq" && rack.render(1.0) > 0.01, "Seq Lock keeps the sequencer loaded and the picker on it");
+            rack.fx->setParameter(rack.fx, kSeqLock, 0.0f);
+        }
 
         // 3. proxies follow the synth
         rack.refreshNames();

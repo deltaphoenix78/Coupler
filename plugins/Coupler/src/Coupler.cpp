@@ -37,6 +37,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -53,7 +54,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.4.5";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.5.0";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -65,7 +66,7 @@ constexpr int kMaxEvents     = 512;     // MIDI events per slot per block
 constexpr int kChunkFrames   = 1024;    // hosted plugins never see bigger blocks than this
 constexpr int kMaxChannels   = 32;      // hosted outputs we give buffers to (we mix the first 2; Sixteen04 has 24)
 constexpr int kMaxFavorites  = 12;      // per slot (8 until 2.2.2; the 400 MB artwork budget still caps them)
-constexpr int kMaxChoices    = kMaxFavorites + 1;   // Favorites Only: the favorites + the loaded plugin
+constexpr int kMaxChoices    = lanes::kMaxPlugins + 1;   // a picker's short list (favorites, or MIDI senders) + the loaded plugin
 constexpr int kPanelSteps    = kMaxFavorites + 1;   // Panel parameter: 0 = generic knobs, 1..12 = favorite position
 constexpr int kGenericPages  = 8;       // 16 knobs each
 constexpr int kMaxPages      = 8;       // pages per slot on its own function key (these have Q-Link parameters)
@@ -91,7 +92,9 @@ enum : int
     kSendSeq = kFavOnlyBase + kSlots,               // 2.4: "Send Seq to MPC" (Coupler Seq Out; Record sends anyway)
     kSeqOutStatus,                                  // 2.4: set by Coupler: is the MPC listening to Coupler Seq Out?
     kExtraBase,                                     // 2.4.1: proxies 1024..1791 of each slot
-    kNumParams = kExtraBase + kSeqExtra
+    kLockBase = kExtraBase + kSeqExtra,             // 2.5: "Seq Lock", "Sound Lock" (the picker can't change the plugin)
+    kSeqList = kLockBase + kSlots,                  // 2.5: Sequencer picker lists "Sequencers" (MIDI senders) or "All"
+    kNumParams
 };
 enum ClipMode : int { cmLive = 0, cmRecord, cmPlay };
 inline int slotParam(int slot, int which) { return kSlotBase + slot * kParamsPerSlot + which; }
@@ -251,9 +254,16 @@ public:
         for (int k = kProxies; k < proxyTotal(0); ++k)
             addParam(mpc::floatParam(("seq_p" + std::to_string(k + 1)).c_str(), ("Seq P" + std::to_string(k + 1)).c_str(),
                                      0.0f, 1.0f, 0.0f, "", 3));
+        // 2.5, appended: picker locks (so nobody changes a plugin by accident while it plays), and the Sequencer
+        // picker's list: only plugins that can send MIDI (they open an ALSA MIDI port), or every plugin
+        addParam(mpc::boolParam("seq_lock", "Seq Lock", false));
+        addParam(mpc::boolParam("snd_lock", "Sound Lock", false));
+        addParam(mpc::choiceParam("seq_list", "Seq List", {"Sequencers", "All Plugins"}, 0));
 
         own_ = mpc::pluginFolder();
         plugins_ = scanPlugins(own_);
+        sendsMidi_.reset(new std::atomic<uint8_t>[plugins_.size() + 1]);
+        for (size_t i = 0; i <= plugins_.size(); ++i) sendsMidi_[i].store(0, std::memory_order_relaxed);
         loadFavorites(favorites_);
         {
             std::lock_guard<std::mutex> lk(gSessionMutex);
@@ -423,6 +433,8 @@ public:
             if (sl.favOnlySeen.exchange(on, std::memory_order_acq_rel) != on) sl.choicesDirty.store(true, std::memory_order_release);
             return;
         }
+        if (index == kSeqList) { slots_[0].choicesDirty.store(true, std::memory_order_release); return; }
+        if (index >= kLockBase && index < kLockBase + kSlots) return;
         if (index >= kQlBase && index < kClipMode)
         {
             // a Q-Link (or a control bound to one) moved: pass it to the proxy it stands for
@@ -492,7 +504,7 @@ public:
         // A few detents per choice when the list is short, so the pointer glides instead of leaping a quarter turn
         // per favorite (2.4.3, his call), and one per choice for long lists. Choice k sits at step k * per, so the
         // picker's own values (pickerValueOf) stay on the grid; pluginIndexOf rounds to the nearest choice.
-        const int n = favOnly(s) ? slots_[s].choiceCount.load(std::memory_order_acquire) : (int)plugins_.size();
+        const int n = listed(s) ? slots_[s].choiceCount.load(std::memory_order_acquire) : (int)plugins_.size();
         const int per = n > 0 ? std::max(1, kPickerDetents / n) : 1;
         lo = 0; hi = n * per;
         return hi > 0;
@@ -725,11 +737,11 @@ private:
         std::atomic<bool> configDirty{false};
         std::atomic<long long> pickerMovedAt{0}; // last time the picker's choice changed (any thread)
         std::atomic<int> pickerChoice{-1};       // the choice it changed to
-        std::atomic<int> choices[kMaxFavorites + 1] = {};   // Favorites Only list (plugin indices), see rebuildChoices
+        std::atomic<int> choices[kMaxChoices] = {};   // the picker's short list (plugin indices), see rebuildChoices
         std::atomic<int> choiceCount{0};
         std::atomic<bool> choicesDirty{false};
         std::atomic<int> favOnlySeen{0};          // the switch as parameterChanged last saw it
-        bool favOnlyApplied = false;             // the switch as the picker value last reflected it (worker)
+        int listApplied = 0;                     // the list mode the picker value last reflected (worker): see listMode
         std::atomic<bool> presetWanted{false};   // the user turned the Preset knob
         std::vector<xpl::Entry> presetFiles;     // the loaded plugin's .xpl presets, if it has no programs (uiMutex_)
         int presetFileIndex = 0;                 // the .xpl last loaded (uiMutex_)
@@ -859,11 +871,19 @@ private:
 
     // Picker value (0..1) <-> 1-based index into plugins_ (0 = None). With "Favorites Only" on, the picker spreads
     // over None + the slot's choice list (its favorites and whatever is loaded, A-Z) instead of every plugin.
-    bool favOnly(int s) const { return getBool(kFavOnlyBase + s) && slots_[s].choiceCount.load(std::memory_order_acquire) > 0; }
+    // 0: every plugin; 1: Favorites Only; 2: the Sequencer's "Sequencers" list (once the drives' plugins are checked)
+    int listMode(int s) const
+    {
+        if (getBool(kFavOnlyBase + s)) return 1;
+        if (s == 0 && getNormalised(kSeqList) < 0.5f && midiChecked_.load(std::memory_order_acquire)) return 2;
+        return 0;
+    }
+    bool listed(int s) const { return listMode(s) != 0 && slots_[s].choiceCount.load(std::memory_order_acquire) > 0; }
+    bool locked(int s) const { return getBool(kLockBase + s); }
     int pluginIndexOf(int s, float v) const
     {
         v = mpc::clamp(v, 0.0f, 1.0f);
-        if (favOnly(s))
+        if (listed(s))
         {
             const int c = slots_[s].choiceCount.load(std::memory_order_acquire);
             const int pos = mpc::clamp((int)std::lround(v * (float)c), 0, c);
@@ -874,7 +894,7 @@ private:
     }
     float pickerValueOf(int s, int index) const
     {
-        if (favOnly(s))
+        if (listed(s))
         {
             const int c = slots_[s].choiceCount.load(std::memory_order_acquire);
             for (int k = 0; k < c; ++k)
@@ -884,26 +904,22 @@ private:
         const int n = (int)plugins_.size();
         return n == 0 ? 0.0f : mpc::clamp((float)index / (float)n, 0.0f, 1.0f);
     }
-    // The slot's favorites (as the favorites file says now) plus `include`, in plugin-list order.
+    // The slot's short list in plugin-list order, plus `include`: its favorites (as the favorites file says now) under
+    // Favorites Only, else for the Sequencer the plugins that can send MIDI. Empty when the picker uses every plugin.
     void rebuildChoices(int s, int include)
     {
+        const int mode = listMode(s);
         Favorites f;
-        { std::lock_guard<std::mutex> lk(favMutex_); f = favorites_; }
+        if (mode == 1) { std::lock_guard<std::mutex> lk(favMutex_); f = favorites_; }
         int n = 0;
-        for (int i = 1; i <= (int)plugins_.size() && n < kMaxChoices; ++i)
-            if (i == include || f.find(s, plugins_[(size_t)i - 1].folder)) slots_[s].choices[n++].store(i, std::memory_order_relaxed);
+        for (int i = 1; i <= (int)plugins_.size() && n < kMaxChoices && mode != 0; ++i)
+            if (i == include || (mode == 1 ? f.find(s, plugins_[(size_t)i - 1].folder) : sendsMidi_[i].load(std::memory_order_relaxed) == 2))
+                slots_[s].choices[n++].store(i, std::memory_order_relaxed);
         slots_[s].choiceCount.store(n, std::memory_order_release);
     }
-    // After the list or the switch changed: put the picker where the loaded plugin is, without loading anything.
-    void resyncPicker(int s)
+    // Put the picker back on the plugin that is loaded (a lock, or a list change), without loading anything.
+    void pickerToLoaded(int s, int loaded)
     {
-        int loaded;
-        { std::lock_guard<std::mutex> lk(uiMutex_); loaded = slots_[s].loadedIndex; }
-        rebuildChoices(s, loaded);
-        // the picker's value only changes meaning when the switch flips, or when the list changes while it is on
-        const bool on = getBool(kFavOnlyBase + s);
-        if (on == slots_[s].favOnlyApplied && !on) return;
-        slots_[s].favOnlyApplied = on;
         const int pi = slotParam(s, spPlugin);
         tlQuiet_ = true;
         setNormalised(pi, pickerValueOf(s, loaded));
@@ -911,6 +927,22 @@ private:
         slots_[s].pickerChoice.store(loaded, std::memory_order_release);
         markAutomate(pi);
         displayUpdatePending_.store(true, std::memory_order_release);
+    }
+    // After the list or the switch changed: put the picker where the loaded plugin is, without loading anything.
+    void resyncPicker(int s)
+    {
+        int loaded;
+        { std::lock_guard<std::mutex> lk(uiMutex_); loaded = slots_[s].loadedIndex; }
+        // a choice still waiting to load keeps its place (the list can change under it, e.g. once the drives'
+        // plugins are checked for MIDI): the picker follows it, not the plugin it is about to replace
+        const int pending = slots_[s].pickerChoice.load(std::memory_order_acquire);
+        if (slots_[s].configDirty.load(std::memory_order_acquire) && pending >= 0 && pending <= (int)plugins_.size()) loaded = pending;
+        rebuildChoices(s, loaded);
+        // the picker's value only changes meaning when the list mode changes, or when a short list changes
+        const int mode = listed(s) ? listMode(s) : 0;
+        if (mode == slots_[s].listApplied && mode == 0) return;
+        slots_[s].listApplied = mode;
+        pickerToLoaded(s, loaded);
     }
     static int panelOf(float v) { return mpc::clamp((int)std::lround(mpc::clamp(v, 0.0f, 1.0f) * (kPanelSteps - 1)), 0, kPanelSteps - 1); }
     static float panelValueOf(int p) { return (float)p / (float)(kPanelSteps - 1); }
@@ -935,7 +967,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2405;
+        info.version      = 2500;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1836,6 +1868,19 @@ private:
         while (running_.load())
         {
             bool any = false;
+            if (!midiChecked_.load(std::memory_order_acquire))   // one plugin per pass, so loads stay quick
+            {
+                if (midiNext_ < plugins_.size())
+                {
+                    sendsMidi_[midiNext_ + 1].store(lanes::sendsMidi(plugins_[midiNext_].binary) ? 2 : 1, std::memory_order_relaxed);
+                    ++midiNext_;
+                }
+                if (midiNext_ >= plugins_.size())
+                {
+                    midiChecked_.store(true, std::memory_order_release);
+                    slots_[0].choicesDirty.store(true, std::memory_order_release);
+                }
+            }
             for (int s = 0; s < kSlots; ++s)
             {
                 Slot& sl = slots_[s];
@@ -1878,6 +1923,11 @@ private:
                 std::lock_guard<std::mutex> loadLock(loaderMutex_);
                 const int want = pluginIndexOf(s, getNormalised(slotParam(s, spPlugin)));
                 const bool changed = want != sl.loadedIndex;
+                if (changed && locked(s) && !restoring_.load() && nowMs() - bornAt_ > 3000)
+                {
+                    pickerToLoaded(s, sl.loadedIndex);   // locked: the picker springs back, nothing loads
+                    continue;
+                }
                 if (changed && !restoring_.load() && nowMs() - sl.pickerMovedAt.load(std::memory_order_acquire) < kPickerSettleMs)
                 {
                     // still turning: loading every plugin passed on the way made the knob choppy, so wait
@@ -1909,6 +1959,9 @@ private:
 
     std::string own_;
     std::vector<PluginEntry> plugins_;
+    std::unique_ptr<std::atomic<uint8_t>[]> sendsMidi_;   // per plugin index: 0 not checked, 1 no, 2 opens an ALSA MIDI port
+    std::atomic<bool> midiChecked_{false};
+    size_t midiNext_ = 0;                                  // worker
     std::mutex favMutex_;
     Favorites favorites_;                       // favMutex_
     std::map<std::string, double> artCache_;    // worker thread

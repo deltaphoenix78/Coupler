@@ -135,6 +135,22 @@
       "name": "SETUP",
       "controls": [
         {
+          "param": "Seq Lock",
+          "widget": "switch"
+        },
+        {
+          "param": "Sound Lock",
+          "widget": "switch"
+        },
+        {
+          "param": "Seq List",
+          "widget": "knob"
+        },
+        {
+          "param": "Clip Mode",
+          "widget": "knob"
+        },
+        {
           "param": "Seq Favorites Only",
           "widget": "switch"
         },
@@ -148,10 +164,6 @@
         },
         {
           "param": "Seq Out",
-          "widget": "knob"
-        },
-        {
-          "param": "Clip Mode",
           "widget": "knob"
         }
       ]

@@ -3,6 +3,7 @@
 #pragma once
 #include "mpc_plugin.h"
 
+#include <algorithm>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
@@ -234,6 +235,69 @@ std::vector<PluginEntry> scanPlugins(const std::string& ownFolder)
     (void)ownFolder;
 #endif
     return list;
+}
+
+// Can this plugin send MIDI? Every community sequencer we know of sends its notes on its own ALSA MIDI port, so its
+// library names "snd_seq_open" (libasound, often through dlopen) or "/dev/snd/seq"; plain synths name neither
+// (checked on the 28 catalog sequencers and on synths, 2.5). Only the ELF string and read-only data sections are
+// read, not the code, so a big synth costs a few MB at most. Not an ELF file: the whole file is searched.
+inline bool sendsMidi(const std::string& path)
+{
+#if !defined(_WIN32)
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    static const char* const kNeedles[] = {"snd_seq_open", "/dev/snd/seq"};
+    auto searchRange = [f](long off, long len) {
+        if (off < 0 || len <= 0 || std::fseek(f, off, SEEK_SET) != 0) return false;
+        std::string carry;
+        char buf[65536];
+        while (len > 0)
+        {
+            const size_t want = (size_t)std::min<long>(len, (long)sizeof(buf));
+            const size_t got = std::fread(buf, 1, want, f);
+            if (got == 0) break;
+            len -= (long)got;
+            std::string chunk = carry;
+            chunk.append(buf, got);
+            for (const char* n : kNeedles) if (chunk.find(n) != std::string::npos) return true;
+            carry = chunk.size() > 16 ? chunk.substr(chunk.size() - 16) : chunk;
+        }
+        return false;
+    };
+    unsigned char e[64] = {0};
+    bool found = false;
+    const bool elf = std::fread(e, 1, sizeof(e), f) == sizeof(e) && e[0] == 0x7f && e[1] == 'E' && e[2] == 'L' && e[3] == 'F' && e[5] == 1;
+    if (elf)
+    {
+        const bool is64 = e[4] == 2;
+        auto rd = [](const unsigned char* p, int n) { unsigned long long v = 0; for (int i = n - 1; i >= 0; --i) v = (v << 8) | p[i]; return v; };
+        const unsigned long long shoff = is64 ? rd(e + 0x28, 8) : rd(e + 0x20, 4);
+        const unsigned shentsize = (unsigned)(is64 ? rd(e + 0x3A, 2) : rd(e + 0x2E, 2));
+        const unsigned shnum = (unsigned)(is64 ? rd(e + 0x3C, 2) : rd(e + 0x30, 2));
+        if (shoff == 0 || shnum == 0 || shentsize < (is64 ? 64u : 40u) || shnum > 4096) found = searchRange(0, LONG_MAX);
+        else
+        {
+            std::vector<unsigned char> sh((size_t)shentsize * shnum);
+            if (std::fseek(f, (long)shoff, SEEK_SET) == 0 && std::fread(sh.data(), 1, sh.size(), f) == sh.size())
+                for (unsigned i = 0; i < shnum && !found; ++i)
+                {
+                    const unsigned char* h = sh.data() + (size_t)i * shentsize;
+                    const unsigned type = (unsigned)rd(h + 4, 4);
+                    const unsigned long long flags = is64 ? rd(h + 8, 8) : rd(h + 8, 4);
+                    const unsigned long long off = is64 ? rd(h + 0x18, 8) : rd(h + 0x10, 4);
+                    const unsigned long long size = is64 ? rd(h + 0x20, 8) : rd(h + 0x14, 4);
+                    const bool strtab = type == 3, data = type == 1 && !(flags & 0x4);   // SHT_STRTAB / PROGBITS without code
+                    if (strtab || data) found = searchRange((long)off, (long)size);
+                }
+        }
+    }
+    else found = searchRange(0, LONG_MAX);
+    std::fclose(f);
+    return found;
+#else
+    (void)path;
+    return false;
+#endif
 }
 
 }  // namespace lanes
