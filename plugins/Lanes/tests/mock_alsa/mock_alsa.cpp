@@ -8,13 +8,14 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <utility>
 #include <vector>
 
 namespace {
 struct Port { std::string name; unsigned caps; std::vector<std::pair<int, int>> subscribers; };
-struct Client { int id; std::string name; std::vector<Port> ports; std::deque<snd_seq_event_t> queue; snd_seq_event_t current; };
+struct Client { int id; int tid = 0; std::string name; std::vector<Port> ports; std::deque<snd_seq_event_t> queue; snd_seq_event_t current; };
 std::mutex gMutex;
 std::map<int, Client*> gClients;
 int gNextId = 128;
@@ -28,6 +29,7 @@ int snd_seq_open(snd_seq_t** handle, const char*, int, int)
     std::lock_guard<std::mutex> lk(gMutex);
     Client* c = new Client();
     c->id = gNextId++;
+    c->tid = (int)syscall(SYS_gettid);   // like the kernel: the id of the THREAD that opened the client
     c->name = "Client-" + std::to_string(c->id);
     gClients[c->id] = c;
     *handle = reinterpret_cast<snd_seq_t*>(c);
@@ -79,6 +81,10 @@ int snd_seq_event_output_direct(snd_seq_t* h, snd_seq_event_t* ev)
     }
     return (int)sizeof(*ev);
 }
+// Buffered output (what Acid uses): delivered at once, which is what a drained buffer does.
+int snd_seq_event_output(snd_seq_t* h, snd_seq_event_t* ev) { return snd_seq_event_output_direct(h, ev); }
+int snd_seq_drain_output(snd_seq_t*) { return 0; }
+int snd_seq_set_client_pool_output(snd_seq_t*, size_t) { return 0; }
 int snd_seq_event_input(snd_seq_t* h, snd_seq_event_t** ev)
 {
     std::lock_guard<std::mutex> lk(gMutex);
@@ -100,7 +106,7 @@ int snd_seq_query_next_client(snd_seq_t*, snd_seq_client_info_t* p)
     CInfo* ci = reinterpret_cast<CInfo*>(p);
     auto it = gClients.upper_bound(ci->client);
     if (it == gClients.end()) return -ENOENT;
-    ci->client = it->first; ci->name = it->second->name; ci->pid = (int)getpid();
+    ci->client = it->first; ci->name = it->second->name; ci->pid = it->second->tid;
     return 0;
 }
 int snd_seq_port_info_malloc(snd_seq_port_info_t** p) { *p = reinterpret_cast<snd_seq_port_info_t*>(new PInfo{0, -1, 0}); return 0; }

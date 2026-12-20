@@ -27,6 +27,12 @@ slot B = synth (MIDI From `Slot A`).
 
 The project saves which plugin is in each slot and that plugin's full state.
 
+### Updating Lanes
+
+Replace the whole `deltaphoenix78 - VST - Lanes` folder, keep only one copy of it across your drives, then restart the
+MPC (it keeps the old version in memory until then). Turn a slot's Plugin knob all the way down: it reads
+`None (N) v1.0.3`, where N is how many synths and sequencers Lanes found and the version is the one running.
+
 ## What works / what doesn't (v1)
 
 - Hosts **instrument** plugins built with the MPC Plugin SDK (or any Linux VST2 for the MPC's CPU). Built-in AIR

@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cctype>
 #include <cstring>
 #include <dlfcn.h>
@@ -150,7 +151,7 @@ int main(int argc, char** argv)
         std::printf("INFO  plugin menu: %s\n", all.c_str());
         auto has = [&](const char* n) { for (auto& m : menu) if (m == n) return true; return false; };
         hasPortSeq = has("Port Seq");
-        CHECK(menu[0] == "None" && has("Pulse Seq") && has("Simple Synth") && !has("Lanes") && !has("(none here)"),
+        CHECK(menu[0].rfind("None (", 0) == 0 && has("Pulse Seq") && has("Simple Synth") && !has("Lanes") && !has("(none here)"),
               "every position of the plugin knob is None or a real plugin (and never Lanes itself)");
         CHECK(has("aardvark Synth"), "plugins on another drive's VST2 Plugins folder are listed");
         CHECK(!has("Plugin Manager"), "utilities such as the Plugin Manager are left out");
@@ -251,6 +252,21 @@ int main(int argc, char** argv)
     }
     else
         std::printf("SKIP  ALSA-port sequencer test (Port Seq not installed)\n");
+    if (const char* extra = std::getenv("LANES_EXTRA_SEQ"))
+    {
+        // 8. a real community sequencer built for this computer (e.g. LANES_EXTRA_SEQ=Acid), same chain as test 7
+        Rack rack(lib);
+        CHECK(rack.choose("A Plugin", extra, 63), "load %s into slot A", extra);
+        const char* synth = std::getenv("LANES_EXTRA_SYNTH") ? std::getenv("LANES_EXTRA_SYNTH") : "Simple Synth";
+        CHECK(rack.choose("B Plugin", synth, 63), "load %s into slot B", synth);
+        rack.choose("A MIDI From", "Off", 5);
+        rack.choose("B MIDI From", "Slot A", 5);
+        settle();
+        rack.render(1.0, true);
+        const double rms = rack.render(3.0, true);
+        std::printf("INFO  output RMS with %s -> %s: %.4f\n", extra, synth, rms);
+        CHECK(rms > 0.01, "synth plays the notes %s sends", extra);
+    }
     std::printf("\n%s (%d failure%s)\n", gFails ? "FAILED" : "ALL PASSED", gFails, gFails == 1 ? "" : "s");
     return gFails ? 1 : 0;
 }

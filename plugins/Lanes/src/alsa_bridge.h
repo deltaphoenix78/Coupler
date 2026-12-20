@@ -10,7 +10,7 @@
 //
 // How a hosted plugin's ALSA client is recognised (checked every 200 ms on the bridge thread):
 //   * it did not exist when the plugin was loaded (a baseline is taken first),
-//   * it lives in this process (when libasound can tell us the client's pid),
+//   * it lives in this process (libasound reports the opening thread; any thread of ours counts),
 //   * and its name contains the plugin's name, or it appeared within 10 s of the plugin being loaded.
 //
 // Threads: every libasound call happens on the bridge's own thread. Events go to the audio thread through one
@@ -26,6 +26,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -261,6 +262,24 @@ private:
         f_piFree(pi);
     }
 
+    // The kernel reports the id of the THREAD that opened a client, not the process id (plugins open their port from
+    // whatever thread constructs them, here Lanes' loader thread). So a client is ours when that id is the process
+    // or one of its threads; a thread that has exited since can no longer be checked, and is accepted.
+    static bool ourThread(int id, int myPid)
+    {
+        if (id == myPid) return true;
+        char path[64];
+        std::snprintf(path, sizeof path, "/proc/self/task/%d", id);
+        if (access(path, F_OK) == 0) return true;
+        std::snprintf(path, sizeof path, "/proc/%d/status", id);
+        FILE* f = std::fopen(path, "r");
+        if (!f) return true;                     // gone: can't tell, let the name and timing rules decide
+        char line[128]; int tgid = -1;
+        while (std::fgets(line, sizeof line, f)) if (std::sscanf(line, "Tgid: %d", &tgid) == 1) break;
+        std::fclose(f);
+        return tgid < 0 || tgid == myPid;
+    }
+
     void scan()
     {
         const std::vector<ClientInfo> clients = listClients();
@@ -285,7 +304,7 @@ private:
         for (const ClientInfo& c : clients)
         {
             if (c.id == myClient_ || c.id < 0 || c.id > 255 || clientSlot_[c.id].load() >= 0) continue;
-            if (c.pid > 0 && c.pid != myPid) continue;                  // another program
+            if (c.pid > 0 && !ourThread(c.pid, myPid)) continue;        // another program
             const std::string cname = lower(c.name);
             int best = -1;
             for (int s = 0; s < kMaxSlots && best < 0; ++s)            // 1. a name match

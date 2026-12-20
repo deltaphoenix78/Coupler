@@ -69,7 +69,8 @@ constexpr int kProxies       = 16;      // controls per slot page
 constexpr int kMaxPlugins    = 500;     // plugins listed in the slot picker
 constexpr int kMaxEvents     = 512;     // MIDI events per slot per block
 constexpr int kChunkFrames   = 1024;    // hosted plugins never see bigger blocks than this
-constexpr int kMaxChannels   = 8;       // hosted outputs we provide buffers for (we mix the first 2)
+constexpr const char* kVersionText = "1.0.3";   // keep in step with plugin.json
+constexpr int kMaxChannels   = 32;      // hosted outputs we provide buffers for (we mix the first 2; Sixteen04 has 24)
 constexpr int kParamsPerSlot = 8;
 
 // ----- parameter layout (never reorder once projects exist) -------------------
@@ -528,7 +529,8 @@ public:
             if (w == spPlugin)
             {
                 const int i = pluginIndexOf(plainValue);
-                out = i <= 0 ? "None" : plugins_[(size_t)i - 1].name;
+                // "None" also says how many plugins Lanes found and which version is running (to check an update took)
+                out = i <= 0 ? "None (" + std::to_string(plugins_.size()) + ") v" + kVersionText : plugins_[(size_t)i - 1].name;
                 return true;
             }
             if (w == spBank) { out = std::to_string(v * kProxies + 1) + "-" + std::to_string(v * kProxies + kProxies); return true; }
@@ -883,7 +885,7 @@ private:
         info.name         = "Lanes";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC(kUid[0], kUid[1], kUid[2], kUid[3]);
-        info.version      = 1002;
+        info.version      = 1003;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -922,6 +924,12 @@ private:
         h->fx = fx;
         h->numInputs = fx->numInputs < 0 ? 0 : fx->numInputs;
         h->numOutputs = fx->numOutputs < 0 ? 0 : fx->numOutputs;
+        if (h->numOutputs > kMaxChannels || h->numInputs > kMaxChannels)   // it would write past our buffers
+        {
+            mpc::log("Lanes: %s has too many channels (%d in, %d out)", pe.binary.c_str(), h->numInputs, h->numOutputs);
+            fx->dispatcher(fx, effClose, 0, 0, nullptr, 0.0f);
+            delete h; dlclose(lib); return nullptr;
+        }
         h->storage.assign((size_t)kMaxChannels * 2 * kChunkFrames, 0.0f);
         for (int c = 0; c < kMaxChannels; ++c)
         {
