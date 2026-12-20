@@ -53,7 +53,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.2.3";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.2.4";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 constexpr int kMaxEvents     = 512;     // MIDI events per slot per block
@@ -783,7 +783,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2203;
+        info.version      = 2204;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1336,65 +1336,94 @@ private:
             sl.paramBase = proxyParam(s, 0);
             sl.paramCount = kProxies;
             sl.fnKey = 1 + s;   // Sequencer F2, Sound Source F3 (8 pages each: press again for the next)
-            // Q-Link targets: generic pages, then each favorite from its own Q-Links.json (Tab/SubTab of its page)
-            for (int k = 0; k < kMaxPages; ++k)
-                for (int q = 0; q < 16; ++q)
-                    table.target[s][0][k][q] = (short)(genQ[q] >= 0 && k < kGenericPages ? k * 16 + genQ[q] : -1);
+            // Q-Link targets. Each page banks the way the first favorite on it does (its own Bank Direction and
+            // rectangles, unchanged, so the knobs and outlines behave as on that plugin's own screen); other
+            // favorites and the generic knobs are put at the same place in that bank order.
+            struct PageMap { bool have = false; std::string dir = "Column"; const json::Value* q = nullptr; };
+            std::vector<json::Value> qFiles((size_t)kMaxFavorites + 1);
+            std::vector<std::vector<PageMap>> fav((size_t)kMaxFavorites + 1, std::vector<PageMap>((size_t)kMaxPages));
+            std::vector<bool> ownMap((size_t)kMaxFavorites + 1, false);
+            std::string pageDir[kMaxPages];
+            bool pageHasFav[kMaxPages] = {};
+            for (int k = 0; k < kMaxPages; ++k) pageDir[k] = "Column";
+            sl.pageBounds.assign((size_t)kMaxPages, nullptr);
             for (int p = 1; p <= kMaxFavorites; ++p)
             {
                 const size_t i = (size_t)(s * kMaxFavorites + p - 1);
                 if (!sl.stepOf[i]) continue;
-                for (int k = 0; k < kMaxPages && k < (int)m.pageCount(i); ++k)   // the first favorite with a page sets its rectangles
-                    if (sl.pageBounds.size() < (size_t)kMaxPages) sl.pageBounds.assign((size_t)kMaxPages, nullptr);
-                for (int k = 0; k < kMaxPages && k < (int)m.pageCount(i); ++k)
-                    if (!sl.pageBounds[(size_t)k]) sl.pageBounds[(size_t)k] = m.pageBounds(i, (size_t)k);
                 std::string qt;
-                json::Value qv;
-                const bool haveOwn = skin::readText(sources[i].skinDir + "/Q-Links.json", qt) && json::parse(qt, qv);
                 const json::Value* map = nullptr;
-                if (haveOwn) if (const json::Value* sm = qv.get("Screen Mode Q-Links")) map = sm->get("map");
+                if (skin::readText(sources[i].skinDir + "/Q-Links.json", qt) && json::parse(qt, qFiles[(size_t)p]))
+                    if (const json::Value* sm = qFiles[(size_t)p].get("Screen Mode Q-Links")) map = sm->get("map");
+                ownMap[(size_t)p] = map != nullptr;
                 for (int k = 0; k < kMaxPages && k < (int)m.pageCount(i); ++k)
                 {
-                    if (!map)   // no Q-Links.json: the MPC maps parameters in order, 16 a page
-                    {
-                        for (int q = 0; q < 16; ++q) table.target[s][p][k][q] = (short)(k * 16 + q);
-                        continue;
-                    }
+                    PageMap& pm = fav[(size_t)p][(size_t)k];
                     int fn = 0, sub = 0;
                     m.pageKey(i, (size_t)k, fn, sub);
-                    for (const json::Value& e : map->items)
+                    if (map)
+                        for (const json::Value& e : map->items)
+                        {
+                            const json::Value* t = e.get("Tab");
+                            const json::Value* st2 = e.get("SubTab");
+                            if (!t || t->asInt() != fn + 1 || (st2 ? st2->asInt() : 1) != sub + 1) continue;
+                            pm.have = true;
+                            if (const json::Value* bd = e.get("Bank Direction")) pm.dir = bd->text;
+                            pm.q = e.get("Q-Links");
+                            break;
+                        }
+                    if (!pageHasFav[k])   // the first favorite with this page decides how it banks
                     {
-                        const json::Value* t = e.get("Tab");
-                        const json::Value* st2 = e.get("SubTab");
-                        if (!t || t->asInt() != fn + 1 || (st2 ? st2->asInt() : 1) != sub + 1) continue;
-                        // Our pages bank by Column; the plugin's may bank by rows (most do: RowTopDown). Put its
-                        // Q-Link at the same place in the bank order, so the knobs group exactly as on its own screen.
-                        const json::Value* bd = e.get("Bank Direction");
-                        const int* from = bankOrder(bd ? bd->text : std::string("Column"));
-                        const int* to = bankOrder("Column");
-                        if (const json::Value* ql = e.get("Q-Links"))
-                            for (const auto& kv : ql->members)
-                            {
-                                const int q = std::atoi(kv.first.c_str() + (kv.first.rfind("Q-Link ", 0) == 0 ? 7 : 0)) - 1;
-                                const long long v = kv.second.asInt(-1);
-                                if (q < 0 || q >= 16 || v < 0 || v >= kProxies) continue;
-                                int j = 0;
-                                while (j < 16 && from[j] != q + 1) ++j;
-                                if (j < 16) table.target[s][p][k][to[j] - 1] = (short)v;
-                            }
-                        break;
+                        pageHasFav[k] = true;
+                        pageDir[k] = pm.dir;
+                        sl.pageBounds[(size_t)k] = m.pageBounds(i, (size_t)k);
                     }
                 }
             }
-            // bind the controls on each page's Q-Links to that page's QL parameters
-            sl.rebind = [&table, &sl, s](int src, int page, int n) -> int {
+            auto place = [](const std::string& fromDir, const std::string& toDir, int q) {   // 0-based q -> 0-based q
+                const int* from = bankOrder(fromDir);
+                const int* to = bankOrder(toDir);
+                for (int j = 0; j < 16; ++j) if (from[j] == q + 1) return to[j] - 1;
+                return q;
+            };
+            for (int k = 0; k < kMaxPages; ++k)   // generic knobs (the GEN map banks by Column)
+                for (int q = 0; q < 16; ++q)
+                    if (genQ[q] >= 0 && k < kGenericPages) table.target[s][0][k][place("Column", pageDir[k], q)] = (short)(k * 16 + genQ[q]);
+            for (int p = 1; p <= kMaxFavorites; ++p)
+            {
+                const size_t i = (size_t)(s * kMaxFavorites + p - 1);
+                if (!sl.stepOf[i]) continue;
+                for (int k = 0; k < kMaxPages && k < (int)m.pageCount(i); ++k)
+                {
+                    const PageMap& pm = fav[(size_t)p][(size_t)k];
+                    if (!ownMap[(size_t)p])   // no Q-Links.json: the MPC maps parameters in order, 16 a page
+                    {
+                        for (int q = 0; q < 16; ++q) table.target[s][p][k][place("Column", pageDir[k], q)] = (short)(k * 16 + q);
+                        continue;
+                    }
+                    if (!pm.q) continue;
+                    for (const auto& kv : pm.q->members)
+                    {
+                        const int q = std::atoi(kv.first.c_str() + (kv.first.rfind("Q-Link ", 0) == 0 ? 7 : 0)) - 1;
+                        const long long v = kv.second.asInt(-1);
+                        if (q < 0 || q >= 16 || v < 0 || v >= kProxies) continue;
+                        table.target[s][p][k][place(pm.dir, pageDir[k], q)] = (short)v;
+                    }
+                }
+            }
+            // Bind the controls on each page's Q-Links to that page's QL parameters, so the MPC outlines and
+            // highlights them. The generic knobs stay on their proxies on a page a favorite also uses: two
+            // controls on one QL (one of them hidden) confused the MPC's highlight (2.2.2).
+            sl.rebind = [&table, &sl, &pageHasFav, s](int src, int page, int n) -> int {
                 if (page < 0 || page >= kMaxPages) return -1;
+                if (src < 0 && pageHasFav[page]) return -1;
                 const int p = src < 0 ? 0 : (src < (int)sl.stepOf.size() ? sl.stepOf[(size_t)src] : 0);
                 if (src >= 0 && p == 0) return -1;
                 for (int q = 0; q < 16; ++q)
                     if (table.target[s][p][page][q] == n) return qlParam(s, page, q);
                 return -1;
             };
+            std::vector<std::string> dirs(pageDir, pageDir + kMaxPages);
             if (haveTemplate)
             {
                 sl.genericTemplate = &genericTemplate;
@@ -1413,6 +1442,7 @@ private:
                     json::Value e = genericQ;
                     if (json::Value* t = e.get("Tab")) t->text = std::to_string(2 + s);
                     if (json::Value* t = e.get("SubTab")) t->text = std::to_string(k + 1);
+                    if (json::Value* d = e.get("Bank Direction")) d->text = dirs[(size_t)k];   // the page's first favorite's
                     if (json::Value* ql = e.get("Q-Links"))
                         for (auto& kv : ql->members)
                         {
