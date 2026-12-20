@@ -53,7 +53,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.2.2";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.2.3";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 constexpr int kMaxEvents     = 512;     // MIDI events per slot per block
@@ -63,7 +63,7 @@ constexpr int kMaxFavorites  = 12;      // per slot (8 until 2.2.2; the 400 MB a
 constexpr int kPanelSteps    = kMaxFavorites + 1;   // Panel parameter: 0 = generic knobs, 1..12 = favorite position
 constexpr int kGenericPages  = 8;       // 16 knobs each
 constexpr int kMaxPages      = 8;       // pages per slot, all on its one function key
-constexpr int kPickerSettleMs = 750;     // load a plugin only once the picker has rested this long (turning stays smooth)
+constexpr int kPickerSettleMs = 1500;     // load a plugin only once the picker has rested this long (turning stays smooth)
 constexpr double kArtBudgetMB = 400.0;  // decoded pictures of all favorite panels together
 
 // ----- parameter layout (never reorder once projects exist) -------------------
@@ -783,7 +783,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2202;
+        info.version      = 2203;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1120,13 +1120,19 @@ private:
     }
 
     // ----- favorites and the skin ------------------------------------------------------------
-    std::string favoritesPath() const { return own_ + "/favorites.txt"; }
+    // Beside Coupler's folder, not in it: installing an update replaces the folder (2.2.3; it was inside until then).
+    std::string favoritesPath() const
+    {
+        const size_t slash = own_.find_last_of('/');
+        return (slash == std::string::npos ? own_ : own_.substr(0, slash)) + "/Coupler favorites.txt";
+    }
+    std::string oldFavoritesPath() const { return own_ + "/favorites.txt"; }
 
     void loadFavorites(Favorites& f) const
     {
         f = Favorites();
         std::string text;
-        if (own_.empty() || !skin::readText(favoritesPath(), text)) return;
+        if (own_.empty() || (!skin::readText(favoritesPath(), text) && !skin::readText(oldFavoritesPath(), text))) return;
         size_t pos = 0;
         while (pos < text.size())
         {

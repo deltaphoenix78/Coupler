@@ -122,7 +122,7 @@ struct Rack
     }
 };
 
-static void settle() { std::this_thread::sleep_for(std::chrono::milliseconds(800)); }   // the picker waits 500 ms before loading
+static void settle() { std::this_thread::sleep_for(std::chrono::milliseconds(1800)); }   // the picker waits 1.5 s before loading
 
 
 static std::string readFile(const std::string& p) { std::string s; FILE* f = std::fopen(p.c_str(), "rb"); if (!f) return s; char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) s.append(b, n); std::fclose(f); return s; }
@@ -153,7 +153,8 @@ int main(int argc, char** argv)
     const std::string so = argv[1];
     const std::string folder = so.substr(0, so.rfind("/VST/"));
     const bool restart = argc > 2 && std::string(argv[2]) == "--restart";   // a new MPC run after the first test
-    if (!restart) std::remove((folder + "/favorites.txt").c_str());
+    const std::string favFile = folder.substr(0, folder.rfind('/')) + "/Coupler favorites.txt";   // beside the plugin folder
+    if (!restart) { std::remove(favFile.c_str()); std::remove((folder + "/favorites.txt").c_str()); }
     std::memset(&gTime, 0, sizeof(gTime));
     gTime.sampleRate = 44100; gTime.tempo = 120; gTime.timeSigNumerator = 4; gTime.timeSigDenominator = 4;
     gTime.flags = kVstTransportPlaying | kVstTempoValid | kVstPpqPosValid | kVstTimeSigValid;
@@ -266,7 +267,7 @@ int main(int argc, char** argv)
         std::this_thread::sleep_for(std::chrono::milliseconds(3100));
         rack.fx->setParameter(rack.fx, kSndFav, 1.0f);
         settle(); settle();
-        const std::string favs = readFile(folder + "/favorites.txt");
+        const std::string favs = readFile(favFile);
         const std::string tui = readFile(folder + "/Plugin Skins/TUI.json");
         std::printf("INFO  favorites.txt: %s", favs.c_str());
         std::printf("INFO  Sound Panel says: %s\n", rack.display(kSndPanel).c_str());
