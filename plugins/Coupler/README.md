@@ -1,0 +1,65 @@
+# Coupler
+
+An MPC instrument by deltaphoenix78 that puts a **Sequencer** plugin and a **Sound Source** plugin on one track. The
+sequencer always plays the sound source, and both play out of this track, so what they make records into clips like
+any instrument. It replaces Lanes (four slots with MIDI routing), which stays available for projects made with it.
+
+Needs MPC OS 3.10.1 or later with Preferences → Enhancements (Beta) → Enable Enhancements and External Plugin Support
+on. Instrument only: it does not run on the MPC Sample.
+
+## Using it
+
+1. Copy `deltaphoenix78 - VST - Coupler` into a `VST2 Plugins` folder on any drive, and restart the MPC.
+2. Add **Coupler** to a track. On **RACK** (F1) turn **Sequencer** and **Sound Source** to pick plugins. The lists
+   hold every synth and sequencer in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads
+   `None (N) v2.0.0`: N plugins found, and the version that is running.
+3. Press play. The sequencer's notes go to the sound source, whether the sequencer sends them as VST MIDI or on its own
+   ALSA MIDI port (STROBE, Euclid, Acid, Sixteen04...).
+4. **Pads**: the track's notes (pads, keys, a recorded clip) go to the sequencer, which many use to transpose or
+   trigger. With no sequencer loaded, or **Pads to Sound** on, they go to the sound source instead.
+5. **Seq Level / Sound Level** and **Mute** set each plugin's volume (some sequencers make their own sound).
+
+## Panels and favorites
+
+**F2** (SEQ 1–8) and **F3** (SOUND 1–8; press the key again for the next page) show the loaded plugin:
+
+- its **own touch panel** if it is one of that slot's favorites, or
+- **16 knobs per page** that follow its parameters (names and values come from the plugin) otherwise.
+
+Turn **Favorite** on with a plugin loaded to make it a favorite. The MPC reads a plugin's screen once per run, so the
+panel appears **after the next MPC restart**; **Seq Panel / Sound Panel** on RACK say where things stand ("Own panel",
+"Own panel after restart", "Knobs"...). Turn Favorite off to remove it.
+
+Limits: 8 favorites per slot, and all favorites' pictures together at most about 400 MB once decoded (the MPC keeps
+every picture of a screen in memory, hidden or not; putting all 48 installed panels in one screen froze an MPC). A
+favorite that would go over says "Too much artwork". The favorites list is `favorites.txt` in the plugin folder.
+
+Coupler rewrites its own `Plugin Skins/TUI.json` and `Q-Links.json` from the favorites (the ones the build made are
+kept as `TUI.base.json` and `Q-Links.base.json`). If its screen ever comes up empty, delete `favorites.txt` and
+restart.
+
+## What works / what doesn't (2.0)
+
+- Works: any MPC SDK or open-mpc instrument as sequencer or sound source; VST MIDI out and ALSA-port sequencers;
+  project save/restore of both plugins and their state; a plugin's own preset pages and buttons on its panel (the
+  plugin's value changes are passed on to the MPC so they update).
+- Q-Links follow the 16-knob pages, not a favorite panel's own knob layout (a static Q-Links.json can't change with
+  the loaded plugin).
+- A panel's choice lists show the plugin's live value text; a panel that relied on its own fixed replacement lists
+  for discrete steps turns smoothly instead of in steps on the data wheel (the plugin still snaps to its choices).
+- The MPC's own preset browser lists Coupler presets, not the hosted plugins'.
+- Plugins on a drive attached after Coupler loaded appear the next time it is loaded.
+- Standalone MPCs (Linux) only.
+- CPU: Coupler itself costs almost nothing; the two hosted plugins cost what they cost on their own tracks.
+
+## Tests
+
+`sh plugins/Coupler/tests/run_tests.sh` (from the repository root, Linux) builds Coupler, a VST MIDI-out test
+sequencer (Pulse Seq), the SDK's Simple Synth and, with `libasound2-dev`, an ALSA-port sequencer (Port Seq, run
+against a stand-in ALSA library), and checks the chain, the proxies, favorites and the skin they build, save/restore,
+the pads routing and plugin swaps under audio. `COUPLER_EXTRA_SEQ` / `COUPLER_EXTRA_SYNTH` run the chain with real
+community plugins built for the computer.
+
+## Licence
+
+MIT. Built on Akai's MIT-licensed MPC Plugin SDK.

@@ -36,6 +36,13 @@ jobs:
         run: |
           sudo apt-get install -y -q libasound2-dev
           sh plugins/Lanes/tests/run_tests.sh
+      - name: Build and validate Coupler
+        shell: bash
+        run: python tools/build.py plugins/Coupler
+      - name: Coupler end-to-end tests (sequencer -> sound source, favorites and panels, save/restore, pads)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sh plugins/Coupler/tests/run_tests.sh
       - name: Desktop builds (cross-compiled for all four platforms) and local install
         shell: bash
         run: |
@@ -55,3 +62,4 @@ jobs:
           path: |
             examples/*/dist/*.zip
             plugins/Lanes/build/deltaphoenix78 - VST - Lanes/
+            plugins/Coupler/build/deltaphoenix78 - VST - Coupler/

@@ -1,0 +1,127 @@
+{
+  "kit": "cyan",
+  "pages": [
+    {
+      "name": "RACK",
+      "controls": [
+        {
+          "param": "Sequencer",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq Level",
+          "widget": "fader"
+        },
+        {
+          "param": "Seq Mute",
+          "widget": "switch"
+        },
+        {
+          "param": "Seq Favorite",
+          "widget": "switch"
+        },
+        {
+          "param": "Sound Source",
+          "widget": "knob"
+        },
+        {
+          "param": "Sound Level",
+          "widget": "fader"
+        },
+        {
+          "param": "Sound Mute",
+          "widget": "switch"
+        },
+        {
+          "param": "Sound Favorite",
+          "widget": "switch"
+        },
+        {
+          "param": "Seq Panel",
+          "widget": "knob"
+        },
+        {
+          "param": "Sound Panel",
+          "widget": "knob"
+        },
+        {
+          "param": "Pads to Sound",
+          "widget": "switch"
+        },
+        "empty"
+      ]
+    },
+    {
+      "name": "GEN",
+      "controls": [
+        {
+          "param": "Seq P1",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq P2",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq P3",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq P4",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq P5",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq P6",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq P7",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq P8",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq P9",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq P10",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq P11",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq P12",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq P13",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq P14",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq P15",
+          "widget": "knob"
+        },
+        {
+          "param": "Seq P16",
+          "widget": "knob"
+        }
+      ]
+    }
+  ],
+  "style": {
+    "background": "ff17191c"
+  }
+}

@@ -1,0 +1,281 @@
+// coupler_test.cpp - end-to-end test for Coupler on a computer.
+//
+// Loads Coupler from a fake "VST2 Plugins" folder that also holds Pulse Seq (a MIDI-out sequencer), Simple Synth and,
+// with ALSA headers, Port Seq (a sequencer on its own ALSA port), and checks the chain, the proxies, favorites and the
+// skin they build, project save/restore, the pads routing and plugin swaps under audio.
+//
+// Build: c++ -std=c++17 -O1 -I<sdk>/framework coupler_test.cpp -ldl -lpthread -o coupler_test
+// Run:   ./coupler_test "<drive>/VST2 Plugins/deltaphoenix78 - VST - Coupler/VST/native/coupler.so"
+#include "mpc_vst2_abi.h"
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cctype>
+#include <cstring>
+#include <dlfcn.h>
+#include <string>
+#include <thread>
+#include <vector>
+
+static VstTimeInfo gTime;
+static int gFails = 0;
+#define CHECK(cond, ...) do { if (cond) { std::printf("PASS  "); } else { std::printf("FAIL  "); ++gFails; } std::printf(__VA_ARGS__); std::printf("\n"); } while (0)
+
+static VstIntPtr host(AEffect*, VstInt32 op, VstInt32, VstIntPtr, void* ptr, float)
+{
+    switch (op)
+    {
+        case audioMasterVersion: return 2400;
+        case audioMasterGetTime: return (VstIntPtr)&gTime;
+        case audioMasterGetSampleRate: return 44100;
+        case audioMasterGetBlockSize: return 128;
+        case audioMasterGetVendorString: if (ptr) std::strcpy((char*)ptr, "MPC 3"); return 1;
+        case audioMasterGetProductString: if (ptr) std::strcpy((char*)ptr, "MPC 3"); return 1;
+        case audioMasterCanDo: return 1;
+        default: return 0;
+    }
+}
+
+struct Rack
+{
+    AEffect* fx = nullptr;
+    int numParams = 0;
+    std::vector<std::string> names;
+
+    explicit Rack(void* lib)
+    {
+        auto mainProc = (AEffect* (*)(audioMasterCallback))dlsym(lib, "VSTPluginMain");
+        fx = mainProc(host);
+        fx->dispatcher(fx, effSetSampleRate, 0, 0, nullptr, 44100.0f);
+        fx->dispatcher(fx, effSetBlockSize, 0, 128, nullptr, 0.0f);
+        fx->dispatcher(fx, effOpen, 0, 0, nullptr, 0.0f);
+        fx->dispatcher(fx, effMainsChanged, 0, 1, nullptr, 0.0f);
+        fx->dispatcher(fx, effStartProcess, 0, 0, nullptr, 0.0f);
+        numParams = fx->numParams;
+        names.resize((size_t)numParams);
+        refreshNames();
+    }
+    ~Rack()
+    {
+        fx->dispatcher(fx, effStopProcess, 0, 0, nullptr, 0.0f);
+        fx->dispatcher(fx, effMainsChanged, 0, 0, nullptr, 0.0f);
+        fx->dispatcher(fx, effClose, 0, 0, nullptr, 0.0f);
+    }
+    void refreshNames()
+    {
+        for (int i = 0; i < numParams; ++i)
+        {
+            char b[256] = {0};
+            fx->dispatcher(fx, effGetParamName, i, 0, b, 0.0f);
+            names[(size_t)i] = b;
+        }
+    }
+    int index(const char* name) const
+    {
+        for (int i = 0; i < numParams; ++i) if (names[(size_t)i] == name) return i;
+        std::printf("no parameter %s\n", name);
+        return -1;
+    }
+    std::string display(int i)
+    {
+        char b[256] = {0};
+        fx->dispatcher(fx, effGetParamDisplay, i, 0, b, 0.0f);
+        return b;
+    }
+    // Pick a choice by its display text by scanning steps.
+    bool choose(const char* name, const char* text, int steps)
+    {
+        const int i = index(name);
+        for (int k = 0; k <= steps; ++k)
+        {
+            fx->setParameter(fx, i, (float)k / (float)steps);
+            if (display(i) == text) return true;
+        }
+        return false;
+    }
+    double render(double seconds, bool realtime = false, bool pads = false)
+    {
+        std::vector<float> l(128), r(128);
+        float* outs[2] = {l.data(), r.data()};
+        alignas(VstEvents) char evStorage[sizeof(VstEvents) + 8 * sizeof(VstEvent*)];
+        VstEvents* evs = (VstEvents*)evStorage;
+        VstMidiEvent note;
+        std::memset(&note, 0, sizeof note);
+        note.type = kVstMidiType; note.byteSize = sizeof note;
+        double sum = 0.0; long count = 0;
+        const int blocks = (int)(seconds * 44100.0 / 128.0);
+        for (int b = 0; b < blocks; ++b)
+        {
+            evs->numEvents = 0;
+            if (pads && b % 100 == 0) { note.midiData[0] = (char)0x90; note.midiData[1] = 60; note.midiData[2] = 100; evs->events[0] = (VstEvent*)&note; evs->numEvents = 1; }
+            if (pads && b % 100 == 60) { note.midiData[0] = (char)0x80; note.midiData[1] = 60; note.midiData[2] = 0; evs->events[0] = (VstEvent*)&note; evs->numEvents = 1; }
+            fx->dispatcher(fx, effProcessEvents, 0, 0, evs, 0.0f);
+            fx->processReplacing(fx, nullptr, outs, 128);
+            gTime.samplePos += 128; gTime.ppqPos += 128.0 / 44100.0 * 2.0;
+            for (int i = 0; i < 128; ++i) { sum += l[i] * l[i] + r[i] * r[i]; count += 2; }
+            if (realtime) std::this_thread::sleep_for(std::chrono::microseconds(2900));
+        }
+        return std::sqrt(sum / (double)count);
+    }
+};
+
+static void settle() { std::this_thread::sleep_for(std::chrono::milliseconds(150)); }
+
+
+static std::string readFile(const std::string& p) { std::string s; FILE* f = std::fopen(p.c_str(), "rb"); if (!f) return s; char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) s.append(b, n); std::fclose(f); return s; }
+
+constexpr int kSeqPlugin = 1, kSeqFav = 4, kSeqPanel = 5, kSndPlugin = 6, kSndFav = 9, kSndPanel = 10, kPads = 11, kProxy = 12;
+
+int main(int argc, char** argv)
+{
+    if (argc < 2) { std::printf("usage: coupler_test <coupler.so>\n"); return 1; }
+    const std::string so = argv[1];
+    const std::string folder = so.substr(0, so.rfind("/VST/"));
+    std::remove((folder + "/favorites.txt").c_str());
+    std::memset(&gTime, 0, sizeof(gTime));
+    gTime.sampleRate = 44100; gTime.tempo = 120; gTime.timeSigNumerator = 4; gTime.timeSigDenominator = 4;
+    gTime.flags = kVstTransportPlaying | kVstTempoValid | kVstPpqPosValid | kVstTimeSigValid;
+    void* lib = dlopen(so.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!lib) { std::printf("cannot load: %s\n", dlerror()); return 1; }
+
+    std::vector<uint8_t> saved;
+    bool hasPortSeq = false;
+    {
+        Rack rack(lib);
+        CHECK(rack.numParams == 12 + 2048, "parameter count %d", rack.numParams);
+        // 1. the plugin menu
+        std::vector<std::string> menu;
+        std::string all;
+        for (int k = 0; k <= 64; ++k)
+        {
+            rack.fx->setParameter(rack.fx, kSeqPlugin, k / 64.0f);
+            const std::string d = rack.display(kSeqPlugin);
+            if (menu.empty() || menu.back() != d) { menu.push_back(d); all += d + " | "; }
+        }
+        std::printf("INFO  plugin menu: %s\n", all.c_str());
+        auto has = [&](const char* n) { for (auto& m : menu) if (m == n) return true; return false; };
+        hasPortSeq = has("Port Seq");
+        CHECK(menu[0].rfind("None (", 0) == 0 && has("Pulse Seq") && has("Simple Synth") && !has("Coupler") && !has("Lanes"),
+              "the menu lists the sequencers and synths, never Coupler or Lanes");
+
+        // 2. sequencer -> sound source, no track MIDI
+        CHECK(rack.choose("Sequencer", "Pulse Seq", 64), "load Pulse Seq as the sequencer");
+        CHECK(rack.choose("Sound Source", "Simple Synth", 64), "load Simple Synth as the sound source");
+        settle();
+        rack.render(0.05);
+        const double rms = rack.render(2.0);
+        std::printf("INFO  output RMS sequencer -> sound source: %.4f\n", rms);
+        CHECK(rms > 0.01, "the sound source plays the sequencer's notes");
+
+        // 3. proxies follow the synth
+        rack.refreshNames();
+        std::printf("INFO  sound source controls: %s, %s, %s; Sound P200 name '%s'\n", rack.names[kProxy + 1024].c_str(),
+                    rack.names[kProxy + 1025].c_str(), rack.names[kProxy + 1026].c_str(), rack.names[kProxy + 1024 + 199].c_str());
+        CHECK(rack.names[kProxy + 1024] != "Sound P1" && !rack.names[kProxy + 1024].empty(), "the sound source's first control shows its parameter name");
+        CHECK(rack.names[kProxy + 1024 + 199].empty(), "controls past the plugin's parameters have no name (their knobs hide)");
+        const std::string before = rack.display(kProxy + 1024);
+        rack.fx->setParameter(rack.fx, kProxy + 1024, 0.0f);
+        rack.render(0.05);
+        std::printf("INFO  Sound control 1: %s -> %s\n", before.c_str(), rack.display(kProxy + 1024).c_str());
+        CHECK(before != rack.display(kProxy + 1024), "moving a control changes the hosted plugin's value");
+
+        // 4. favorites (the 3 s guard against project loads: wait it out)
+        std::this_thread::sleep_for(std::chrono::milliseconds(3100));
+        rack.fx->setParameter(rack.fx, kSndFav, 1.0f);
+        settle(); settle();
+        const std::string favs = readFile(folder + "/favorites.txt");
+        const std::string tui = readFile(folder + "/Plugin Skins/TUI.json");
+        std::printf("INFO  favorites.txt: %s", favs.c_str());
+        std::printf("INFO  Sound Panel says: %s\n", rack.display(kSndPanel).c_str());
+        CHECK(favs.find("snd 1 MPC SDK Examples - VST - Simple Synth") != std::string::npos, "Favorite adds the synth to favorites.txt");
+        CHECK(tui.find("\"s1p8:") != std::string::npos && tui.find("IndexedEnabling/1/9/Parameter 10") != std::string::npos,
+              "its panel is built into Coupler's skin, shown at Sound Panel position 1");
+        CHECK(rack.display(kSndPanel) == "Own panel after restart", "and the status says it shows after a restart");
+        rack.fx->setParameter(rack.fx, kSeqFav, 1.0f);
+        settle(); settle();
+        std::printf("INFO  Seq Panel says: %s\n", rack.display(kSeqPanel).c_str());
+        CHECK(rack.display(kSeqPanel) == "No panel to show" && rack.display(kSeqFav) == "Off", "a plugin without a panel can't be a favorite");
+
+        std::vector<uint8_t>& out = saved;
+        void* data = nullptr;
+        const VstIntPtr len = rack.fx->dispatcher(rack.fx, effGetChunk, 0, 0, &data, 0.0f);
+        out.assign((uint8_t*)data, (uint8_t*)data + len);
+        std::printf("INFO  saved state: %d bytes\n", (int)len);
+    }
+    {
+        // 5. a project load restores the chain
+        Rack rack(lib);
+        rack.fx->dispatcher(rack.fx, effSetChunk, 0, (VstIntPtr)saved.size(), saved.data(), 0.0f);
+        settle();
+        rack.render(0.05);
+        const double rms = rack.render(2.0);
+        std::printf("INFO  restored: %s + %s, RMS %.4f, Sound Panel '%s'\n", rack.display(kSeqPlugin).c_str(), rack.display(kSndPlugin).c_str(),
+                    rms, rack.display(kSndPanel).c_str());
+        CHECK(rack.display(kSeqPlugin) == "Pulse Seq" && rack.display(kSndPlugin) == "Simple Synth", "the restored project has the same plugins");
+        CHECK(rms > 0.01, "and plays");
+        CHECK(rack.display(kSndFav) == "On", "Favorite shows On for a favorite");
+        // a favorite added this run still waits for a restart (the MPC keeps the skin it read first)
+        CHECK(rack.display(kSndPanel) == "Own panel after restart", "the panel still waits for a restart in the same run");
+
+        // 6. no sequencer: the pads play the sound source; with one, "Pads to Sound" sends them there
+        for (int k = 0; k <= 64 && rack.display(kSeqPlugin).rfind("None", 0) != 0; ++k) rack.fx->setParameter(rack.fx, kSeqPlugin, 0.0f);
+        settle();
+        rack.render(0.2);
+        const double quiet = rack.render(0.5);
+        const double padRms = rack.render(2.0, false, true);
+        std::printf("INFO  no sequencer: silent %.5f, with pads %.4f\n", quiet, padRms);
+        CHECK(quiet < 0.001, "no sequencer, no pads: silence");
+        CHECK(padRms > 0.01, "no sequencer: the pads play the sound source");
+    }
+    {
+        // 7. swapping plugins while audio runs
+        Rack rack(lib);
+        std::atomic<bool> run{true};
+        std::thread audio([&] { while (run.load()) rack.render(0.01); });
+        for (int k = 0; k < 40; ++k)
+        {
+            rack.fx->setParameter(rack.fx, kSndPlugin, (float)(k % 3) * 0.5f);
+            rack.fx->setParameter(rack.fx, kSeqPlugin, (float)((k + 1) % 3) * 0.5f);
+            std::this_thread::sleep_for(std::chrono::milliseconds(k % 2 ? 3 : 25));
+        }
+        run.store(false);
+        audio.join();
+        CHECK(true, "40 plugin swaps while audio was running, no crash");
+    }
+    if (hasPortSeq)
+    {
+        // 8. a sequencer that sends on its own ALSA port (STROBE, Euclid, Acid) drives the sound source
+        Rack rack(lib);
+        CHECK(rack.choose("Sequencer", "Port Seq", 64), "load Port Seq (ALSA-port sequencer)");
+        CHECK(rack.choose("Sound Source", "Simple Synth", 64), "load Simple Synth");
+        settle();
+        rack.render(1.0, true);
+        const double rms = rack.render(1.5, true);
+        std::printf("INFO  output RMS ALSA-port sequencer -> sound source: %.4f\n", rms);
+        CHECK(rms > 0.01, "the sound source plays notes the sequencer sent on its own ALSA port");
+    }
+    else
+        std::printf("SKIP  ALSA-port sequencer test (Port Seq not installed)\n");
+    if (const char* extra = std::getenv("COUPLER_EXTRA_SEQ"))
+    {
+        // 9. a real community sequencer and synth built for this computer
+        Rack rack(lib);
+        const char* synth = std::getenv("COUPLER_EXTRA_SYNTH") ? std::getenv("COUPLER_EXTRA_SYNTH") : "Simple Synth";
+        CHECK(rack.choose("Sequencer", extra, 64), "load %s", extra);
+        CHECK(rack.choose("Sound Source", synth, 64), "load %s", synth);
+        settle();
+        rack.render(1.0, true);
+        const double rms = rack.render(3.0, true);
+        std::printf("INFO  output RMS %s -> %s: %.4f\n", extra, synth, rms);
+        CHECK(rms > 0.01, "%s plays the notes %s sends", synth, extra);
+        rack.fx->setParameter(rack.fx, kSndFav, 1.0f);   // more than 3 s after it was created
+        settle(); settle(); settle();
+        std::printf("INFO  favorite %s: Sound Panel says '%s'\n", synth, rack.display(kSndPanel).c_str());
+        CHECK(rack.display(kSndFav) == "On", "%s becomes a favorite", synth);
+    }
+    std::printf("\n%s (%d failure%s)\n", gFails ? "FAILED" : "ALL PASSED", gFails, gFails == 1 ? "" : "s");
+    return gFails ? 1 : 0;
+}

@@ -1,0 +1,16 @@
+{
+  "name": "Pulse Seq",
+  "manufacturer": "deltaphoenix78",
+  "version": "1.0.0",
+  "sdk-version": "1.2",
+  "format": "vst2",
+  "kind": "instrument",
+  "uid": "DCPq",
+  "numInputs": 0,
+  "numOutputs": 2,
+  "category": "Sequencer",
+  "file32": "VST/pulse-seq-arm32.so",
+  "file64": "VST/pulse-seq-arm64.so",
+  "description": "Test sequencer for Lanes: sends MIDI notes (16ths, C-E-G-C arpeggio), makes no sound.",
+  "license": "MIT"
+}

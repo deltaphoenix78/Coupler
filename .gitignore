@@ -10,6 +10,7 @@ plugins/*
 !plugins/.gitkeep
 !plugins/Lanes/
 !plugins/LanesPanelTest/
+!plugins/Coupler/
 
 # Python
 __pycache__/
