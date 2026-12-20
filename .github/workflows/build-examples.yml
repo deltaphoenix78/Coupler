@@ -1,8 +1,9 @@
 name: Build examples
 
+# Manual only (Actions tab > Build examples > Run workflow): on a private repo every push cost ~200 of the
+# free plan's 2000 minutes (macOS minutes count 10x). Local tests: sh plugins/Coupler/tests/run_tests.sh
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   build:
@@ -10,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest]   # macos-latest / windows-latest: add back once the repo is public (free minutes)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
