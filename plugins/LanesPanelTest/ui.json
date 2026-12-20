@@ -1,0 +1,23 @@
+{
+  "kit": "cyan",
+  "pages": [
+    {
+      "name": "TEST",
+      "controls": [
+        {
+          "param": "A Panel",
+          "widget": "knob"
+        },
+        {
+          "param": "B Panel",
+          "widget": "knob"
+        },
+        {
+          "param": "Status",
+          "widget": "knob"
+        },
+        "empty"
+      ]
+    }
+  ]
+}

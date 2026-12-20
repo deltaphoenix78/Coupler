@@ -9,6 +9,7 @@ dist/
 plugins/*
 !plugins/.gitkeep
 !plugins/Lanes/
+!plugins/LanesPanelTest/
 
 # Python
 __pycache__/
