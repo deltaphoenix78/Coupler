@@ -11,8 +11,9 @@ on. Instrument only: it does not run on the MPC Sample.
 
 1. Copy `deltaphoenix78 - VST - Coupler` into a `VST2 Plugins` folder on any drive, and restart the MPC.
 2. Add **Coupler** to a track. On **RACK** (F1) turn **Sequencer** and **Sound Source** to pick plugins. The lists
-   hold every synth and sequencer in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads
-   `None (N) v2.4.0`: N plugins found, and the version that is running.
+   hold the instruments in the `VST2 Plugins` folder of every drive, A to Z: the Sequencer list only the ones that
+   can send MIDI (see **Seq List**), the Sound Source list all of them. All the way down reads `None (N) v2.5.0`:
+   N plugins found, and the version that is running.
 3. Press play. The sequencer's notes go to the sound source, whether the sequencer sends them as VST MIDI or on its own
    ALSA MIDI port (STROBE, Euclid, Acid, Sixteen04...).
 4. **Pads**: the track's notes (pads, keys, a recorded clip) go to the sequencer, which many use to transpose or
@@ -50,6 +51,13 @@ ports and leave it on only for Coupler Seq Out.
 
 ## SETUP page (F4)
 
+- **Seq Lock / Sound Lock**: while on, that slot's picker can't change the plugin (it springs back), so nobody swaps a
+  plugin by accident while it plays. Projects and Coupler presets still load their plugins.
+- **Seq List**: **Sequencers** (default) lists only plugins that can send MIDI; **All Plugins** lists every
+  instrument. Coupler can't read "sequencer" from a plugin's files, so it looks inside each plugin's library for an
+  ALSA MIDI port (`snd_seq_open` or `/dev/snd/seq`), which every MIDI-sending sequencer in the Open MPC catalog opens
+  and plain synths don't. A few synths with their own MIDI out (Acid, Daemon) are listed too; a plugin that makes
+  only sound (Sunflower) isn't, since it couldn't play the sound source anyway.
 - **Seq Favorites Only / Sound Favorites Only**: that slot's picker steps through None and its favorites only
   (a plugin already loaded stays in the list, so projects still open as saved).
 - **Send Seq to MPC**: also send the sequencer's notes out of Coupler Seq Out in Live mode.
@@ -63,8 +71,10 @@ plugin's whole interface (up to 8 pages) sits on one key:
 - its **own touch panel** if it is one of that slot's favorites, or
 - **16 knobs per page** that follow its parameters (names and values come from the plugin) otherwise.
 
-**Q-Links** follow the page: on a favorite's own panel they turn the controls that plugin's own Q-Link map puts on
-that page (and the MPC highlights them); on the knob pages they turn the 16 knobs.
+**Q-Links** (2.5) follow the last control you moved on screen: move any knob or fader on a page and the Q-Links take
+over its group of four (the groups of that plugin's own Q-Link map on a favorite's panel; columns of four on the knob
+pages). Coupler draws no Q-Link outline there: the MPC's outline never followed taps inside a host. A tap without
+moving the control selects nothing. The MPC's Q-Link bank button still steps on to the next groups.
 
 A favorite with **more than 8 pages** continues on **F5** (Sequencer, pages 9–16) and **F6** (Sound Source), as far as
 the MPC's limit of 32 pages per screen allows. Their Q-Links follow the first favorite that has that page.
@@ -86,13 +96,14 @@ Coupler rewrites its own `Plugin Skins/TUI.json` and `Q-Links.json` from the fav
 kept as `TUI.base.json` and `Q-Links.base.json`). If its screen ever comes up empty, delete `Coupler favorites.txt` and
 restart.
 
-## What works / what doesn't (2.0)
+## What works / what doesn't (2.5)
 
 - Works: any MPC SDK or open-mpc instrument as sequencer or sound source; VST MIDI out and ALSA-port sequencers;
   project save/restore of both plugins and their state; a plugin's own preset pages and buttons on its panel (the
   plugin's value changes are passed on to the MPC so they update).
-- Q-Links follow the 16-knob pages, not a favorite panel's own knob layout (a static Q-Links.json can't change with
-  the loaded plugin).
+- Known limits (2.5): no Q-Link outline on pages 1–8 (the Q-Links follow the last control moved instead); pages 9–16
+  (F5/F6) keep the first favorite's own Q-Link map and outline; a new favorite's panel appears after an MPC restart;
+  the Sequencer list is a best guess (see Seq List).
 - A panel's choice lists show the plugin's live value text; a panel that relied on its own fixed replacement lists
   for discrete steps turns smoothly instead of in steps on the data wheel (the plugin still snaps to its choices).
 - The MPC's own preset browser lists Coupler presets, not the hosted plugins'.

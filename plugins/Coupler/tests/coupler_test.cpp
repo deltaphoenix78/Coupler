@@ -179,8 +179,14 @@ int main(int argc, char** argv)
         const int sndQ13 = qlinkOf(q, 3, 1, 13), seqQ13 = qlinkOf(q, 2, 1, 13);
         std::printf("INFO  Q-Link 13 on SOUND 1 -> parameter %d, on SEQ 1 -> %d\n", sndQ13, seqQ13);
         CHECK(sndQ13 == kQl + 128 + 12 && seqQ13 == kQl + 12, "each page's Q-Links drive that page's Q-Link parameters");
-        CHECK(tui.find("\"Parameter " + std::to_string(sndQ13) + "\"") != std::string::npos,
-              "the favorite panel's control on that Q-Link is bound to it (so the MPC highlights it)");
+        CHECK(tui.find("\"Parameter " + std::to_string(sndQ13) + "\"") == std::string::npos,
+              "2.5: the panels' controls stay on their own proxies (Q-Links follow the last control moved)");
+        {
+            // pages 1-8 have no Q-Link rectangles (no MPC outline)
+            const size_t at = tui.find("\"SOUND 1\"");
+            const size_t qb = at == std::string::npos ? at : tui.find("\"qlinkBoundsData\"", at);
+            CHECK(qb != std::string::npos && tui.compare(qb, 20, "\"qlinkBoundsData\":[]") == 0, "SOUND 1 has no Q-Link outline");
+        }
         CHECK(tui.find("\"SEQ 8\"") != std::string::npos && tui.find("\"SEQ 9\"") == std::string::npos && tui.find("\"SOUND 1\",\"fnKeyIndex\":2") != std::string::npos,
               "each slot has 8 pages on one function key");
         rack.refreshNames();
@@ -196,6 +202,30 @@ int main(int argc, char** argv)
             const std::string b = rack.display(ql);
             std::printf("INFO  %s Q-Link 13 '%s': %s -> %s\n", which ? "SOUND 1 (own panel)" : "SEQ 1 (knobs)", rack.names[(size_t)ql].c_str(), a.c_str(), b.c_str());
             CHECK(!rack.names[(size_t)ql].empty() && a != b, "turning Q-Link 13 on %s changes the hosted plugin's control", which ? "the favorite's panel" : "a knob page");
+        }
+        // 2.5: move a control on screen and the Q-Links take over its group of four
+        for (int which = 0; which < 2; ++which)
+        {
+            const int base = kQl + which * 128;            // page 1 of the slot
+            const int q13 = base + 12, q14 = base + 13;    // bank position 0 (Column) and 4 (the next group)
+            rack.refreshNames();
+            const std::string n13 = rack.names[(size_t)q13], n14 = rack.names[(size_t)q14];
+            int proxy = -1;
+            for (int k = 0; k < 1024 && proxy < 0; ++k)
+                if (rack.names[(size_t)(kProxy + which * 1024 + k)] == n14) proxy = kProxy + which * 1024 + k;
+            if (proxy < 0 || n14.empty()) { CHECK(false, "no control behind Q-Link 14 on %s 1", which ? "SOUND" : "SEQ"); continue; }
+            const float v = rack.fx->getParameter(rack.fx, proxy);
+            rack.fx->setParameter(rack.fx, proxy, v > 0.5f ? 0.2f : 0.8f);
+            rack.render(0.1);
+            rack.refreshNames();
+            std::printf("INFO  %s 1: Q-Link 13 '%s' -> '%s' after moving '%s' on screen\n", which ? "SOUND" : "SEQ", n13.c_str(),
+                        rack.names[(size_t)q13].c_str(), n14.c_str());
+            CHECK(rack.names[(size_t)q13] == n14 && std::fabs(rack.fx->getParameter(rack.fx, q13) - rack.fx->getParameter(rack.fx, proxy)) < 1e-4f,
+                  "on %s 1 the first Q-Links take over the group of the control moved on screen (name and value)", which ? "SOUND" : "SEQ");
+            // turning Q-Link 13 now moves that control
+            rack.fx->setParameter(rack.fx, q13, 0.5f);
+            rack.render(0.05);
+            CHECK(std::fabs(rack.fx->getParameter(rack.fx, proxy) - 0.5f) < 1e-3f, "and Q-Link 13 now turns it");
         }
         std::printf("\n%s (%d failure%s)\n", gFails ? "FAILED" : "ALL PASSED", gFails, gFails == 1 ? "" : "s");
         return gFails ? 1 : 0;
@@ -305,7 +335,7 @@ int main(int argc, char** argv)
             const std::string tui0 = readFile(folder + "/Plugin Skins/TUI.json");
             CHECK(tui0.find("\"SEQ 8\"") != std::string::npos && tui0.find("\"SOUND 8\"") != std::string::npos,
                   "each slot has 8 pages");
-            CHECK(tui0.find("\"qlinkBoundsData\":[]") == std::string::npos, "every page has Q-Link groups");
+            CHECK(tui0.find("\"qlinkBoundsData\":[\"") != std::string::npos && tui0.find("\"qlinkBoundsData\":[]") != std::string::npos, "RACK keeps its Q-Link groups; the slot pages have none (2.5)");
         }
 
         // 4. favorites (the 3 s guard against project loads: wait it out)

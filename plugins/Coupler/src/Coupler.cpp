@@ -160,10 +160,24 @@ inline const int* bankOrder(const std::string& dir)
     return kColumn;
 }
 
+// 2.5: no MPC outline any more. The controls stay on their proxies; the Q-Links follow the group of four that holds
+// the control last moved on screen. order[s][k][j] is the Q-Link (0-based) at bank position j of page k (the page's
+// Bank Direction): bank b is positions 4b..4b+3, and bank b of the MPC drives group (b + offset) % 4.
 struct QlTable
 {
     short target[kSlots][kPanelSteps][kMaxPages][16];
-    QlTable() { for (auto& a : target) for (auto& b : a) for (auto& c : b) for (short& t : c) t = -1; }
+    signed char order[kSlots][kMaxPages][16];
+    signed char posOf[kSlots][kMaxPages][16];   // the inverse: Q-Link q -> bank position
+    QlTable()
+    {
+        for (auto& a : target) for (auto& b : a) for (auto& c : b) for (short& t : c) t = -1;
+        for (int s = 0; s < kSlots; ++s) for (int k = 0; k < kMaxPages; ++k) setOrder(s, k, "Column");
+    }
+    void setOrder(int s, int k, const std::string& dir)
+    {
+        const int* o = bankOrder(dir);
+        for (int j = 0; j < 16; ++j) { order[s][k][j] = (signed char)(o[j] - 1); posOf[s][k][o[j] - 1] = (signed char)j; }
+    }
 };
 std::atomic<bool> gSessionQlKnown{false};   // set once, under gSessionMutex
 QlTable gSessionQl;             // written once, before gSessionQlKnown is set; read without a lock after that
@@ -437,13 +451,16 @@ public:
         if (index >= kLockBase && index < kLockBase + kSlots) return;
         if (index >= kQlBase && index < kClipMode)
         {
-            // a Q-Link (or a control bound to one) moved: pass it to the proxy it stands for
+            // a Q-Link moved: pass it to the proxy it stands for, and remember which MPC bank it is in
             const int s = (index - kQlBase) / kQlPerSlot, r = (index - kQlBase) % kQlPerSlot;
+            if (gSessionQlKnown) slots_[s].qlBank[r / 16].store(gSessionQl.posOf[s][r / 16][r % 16] / 4, std::memory_order_relaxed);
             const int t = qlTarget(s, r / 16, r % 16);
             if (t >= 0)
             {
                 const int pi = proxyParam(s, t);
+                tlFromQl_ = true;
                 setNormalised(pi, getNormalised(index));   // not quiet: forwarded like a touch on the proxy
+                tlFromQl_ = false;
                 markAutomate(pi);
             }
         }
@@ -455,6 +472,7 @@ public:
         else if (int s = 0, k = 0; proxyAt(index, s, k))
         {
             slots_[s].proxyDirty[k / 32].fetch_or(1u << (k % 32), std::memory_order_acq_rel);
+            if (!tlFromQl_) followGroup(s, k);   // moved on screen: the Q-Links take over its group of four
             mirrorQl(s, k);
         }
         else if (index >= kSlotBase && index < kPadsToSound)
@@ -751,6 +769,8 @@ private:
         long long namesReadAt = 0;               // worker: last refreshProxies for namesDirty
         std::atomic<int> favoriteWanted{-1};     // the user tapped Favorite: 1 add, 0 remove
         std::atomic<bool> panelTouched{false};   // the user turned the (read-only) Panel status
+        std::atomic<int> qlOffset[kMaxPages] = {}; // 2.5: MPC bank b of page k drives group (b + offset) % 4
+        std::atomic<int> qlBank[kMaxPages] = {};   // the MPC bank whose Q-Link last moved on page k
         std::vector<std::string> proxyName = std::vector<std::string>(kProxyTotal);   // uiMutex_
         std::string favoriteText = "-";          // uiMutex_
         std::string favoriteNote;                // why the last tap did nothing (uiMutex_)
@@ -770,6 +790,7 @@ private:
 
     static constexpr int kAutomateWords = (kNumParams + 31) / 32;
     static thread_local bool tlQuiet_;
+    static thread_local bool tlFromQl_;   // a Q-Link is moving a proxy (it must not pick the Q-Links' group)
 
     static long long nowMs()
     {
@@ -1167,8 +1188,27 @@ private:
     {
         if (!gSessionQlKnown) return -1;
         const int p = panelOf(getNormalised(slotParam(s, spPanel)));
-        const int t = gSessionQl.target[s][p][k][q];
+        const int pos = gSessionQl.posOf[s][k][q];
+        const int g = (pos / 4 + slots_[s].qlOffset[k].load(std::memory_order_relaxed)) % 4;
+        const int t = gSessionQl.target[s][p][k][gSessionQl.order[s][k][g * 4 + pos % 4]];
         return t < proxyTotal(s) ? t : -1;
+    }
+    // Proxy t of slot s was moved on screen: on every page that has it, the MPC bank last used drives its group.
+    void followGroup(int s, int t)
+    {
+        if (!gSessionQlKnown) return;
+        const int p = panelOf(getNormalised(slotParam(s, spPanel)));
+        bool moved = false;
+        for (int k = 0; k < kMaxPages; ++k)
+            for (int q = 0; q < 16; ++q)
+                if (gSessionQl.target[s][p][k][q] == t)
+                {
+                    const int g = gSessionQl.posOf[s][k][q] / 4;
+                    const int off = (g - slots_[s].qlBank[k].load(std::memory_order_relaxed) + 4) % 4;
+                    if (slots_[s].qlOffset[k].exchange(off, std::memory_order_relaxed) != off) { syncQlPage(s, k); moved = true; }
+                    break;
+                }
+        if (moved) displayUpdatePending_.store(true, std::memory_order_release);   // the Q-Link names follow
     }
     int qlProxy(int index) const   // the proxy parameter a QL parameter stands for, or -1
     {
@@ -1183,10 +1223,11 @@ private:
     {
         if (!gSessionQlKnown) return;
         const int p = panelOf(getNormalised(slotParam(s, spPanel)));
+        (void)p;
         const float v = getNormalised(proxyParam(s, t));
         for (int k = 0; k < kMaxPages; ++k)
             for (int q = 0; q < 16; ++q)
-                if (gSessionQl.target[s][p][k][q] == t)
+                if (qlTarget(s, k, q) == t)
                 {
                     const int qi = qlParam(s, k, q);
                     if (std::fabs(getNormalised(qi) - v) > 1e-6f)
@@ -1200,9 +1241,9 @@ private:
                 }
     }
     // The panel or the plugin changed: every QL of slot s takes its new target's value.
-    void syncQl(int s)
+    void syncQl(int s) { for (int k = 0; k < kMaxPages; ++k) syncQlPage(s, k); }
+    void syncQlPage(int s, int k)
     {
-        for (int k = 0; k < kMaxPages; ++k)
             for (int q = 0; q < 16; ++q)
             {
                 const int t = qlTarget(s, k, q);
@@ -1666,6 +1707,7 @@ private:
                 for (int j = 0; j < 16; ++j) if (from[j] == q + 1) return to[j] - 1;
                 return q;
             };
+            for (int k = 0; k < kMaxPages; ++k) table.setOrder(s, k, pageDir[k]);
             for (int k = 0; k < kMaxPages; ++k)   // generic knobs (the GEN map banks by Column)
                 for (int q = 0; q < 16; ++q)
                     if (genQ[q] >= 0 && k < kGenericPages) table.target[s][0][k][place("Column", pageDir[k], q)] = (short)(k * 16 + genQ[q]);
@@ -1735,21 +1777,16 @@ private:
             // Bind the controls on each page's Q-Links to that page's QL parameters, so the MPC outlines and
             // highlights them. The generic knobs stay on their proxies on a page a favorite also uses: two
             // controls on one QL (one of them hidden) confused the MPC's highlight (2.2.2).
-            sl.rebind = [&table, &sl, s](int src, int page, int n) -> int {
-                if (page < 0 || page >= kMaxPages) return -1;
-                // 2.4.4: generic knobs are bound on every page again (they were left on their proxies on pages a
-                // favorite uses, 2.2.2, so tapping them never selected a Q-Link bank)
-                const int p = src < 0 ? 0 : (src < (int)sl.stepOf.size() ? sl.stepOf[(size_t)src] : 0);
-                if (src >= 0 && p == 0) return -1;
-                for (int q = 0; q < 16; ++q)
-                    if (table.target[s][p][page][q] == n) return qlParam(s, page, q);
-                return -1;
-            };
+            // 2.5: not any more. The MPC's outline never followed taps inside Coupler, so the controls stay on their
+            // proxies (a move on screen tells Coupler which group of four the Q-Links should take, followGroup) and
+            // pages 1-8 have no Q-Link rectangles. Pages 9-16 (F5/F6) keep the first favorite's, as before.
+            for (int k = 0; k < kMaxPages && k < (int)sl.pageBounds.size(); ++k) sl.pageBounds[(size_t)k] = nullptr;
+            sl.rebind = nullptr;
             std::vector<std::string> dirs(pageDir, pageDir + kMaxPages);
             if (haveTemplate)
             {
                 sl.genericTemplate = &genericTemplate;
-                sl.qlinkBounds = genericBounds.isArray() ? &genericBounds : nullptr;   // every page gets Q-Link groups
+                sl.qlinkBounds = nullptr;   // 2.5: no outline (Q-Links follow the last control moved)
                 sl.genericTemplateBase = proxyParam(0, 0);
                 sl.genericStride = 16;
                 sl.genericPages = kGenericPages;
@@ -1988,6 +2025,7 @@ private:
 
 thread_local Hosted* Coupler::constructing_ = nullptr;
 thread_local bool Coupler::tlQuiet_ = false;
+thread_local bool Coupler::tlFromQl_ = false;
 
 VstIntPtr Coupler::hostCallback(AEffect* effect, VstInt32 opcode, VstInt32 index, VstIntPtr value, void* ptr, float opt)
 {
