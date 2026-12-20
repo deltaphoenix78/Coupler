@@ -145,7 +145,7 @@ int main(int argc, char** argv)
     bool hasPortSeq = false;
     {
         Rack rack(lib);
-        CHECK(rack.numParams == 12 + 2048, "parameter count %d", rack.numParams);
+        CHECK(rack.numParams == 12 + 2048 + 2, "parameter count %d", rack.numParams);
         // 1. the plugin menu
         std::vector<std::string> menu;
         std::string all;
@@ -219,6 +219,23 @@ int main(int argc, char** argv)
         CHECK(tui.find("\"s1p8:") != std::string::npos && tui.find("IndexedEnabling/1/9/Parameter 10") != std::string::npos,
               "its panel is built into Coupler's skin, shown at Sound Panel position 1");
         CHECK(rack.display(kSndPanel) == "Own panel after restart", "and the status says it shows after a restart");
+        // 4b. the Sound Preset knob steps through the synth's own presets
+        {
+            const int kSndPreset = kProxy + 2048 + 1;
+            const std::string p0 = rack.display(kSndPreset);
+            rack.refreshNames();
+            const std::string v0 = rack.display(kProxy + 1024);
+            rack.fx->setParameter(rack.fx, kSndPreset, 1.0f);
+            settle();
+            rack.render(0.05);
+            const std::string p1 = rack.display(kSndPreset);
+            std::printf("INFO  Sound Preset: '%s' -> '%s'; Sound control 1: %s -> %s\n", p0.c_str(), p1.c_str(), v0.c_str(),
+                        rack.display(kProxy + 1024).c_str());
+            CHECK(p0 != "-" && p0 != "No presets" && p1 != p0, "the Sound Preset knob names the synth's presets and moves through them");
+            const int kSeqPreset = kProxy + 2048;
+            std::printf("INFO  Seq Preset: '%s'\n", rack.display(kSeqPreset).c_str());
+        }
+
         rack.fx->setParameter(rack.fx, kSeqFav, 1.0f);
         settle(); settle();
         std::printf("INFO  Seq Panel says: %s\n", rack.display(kSeqPanel).c_str());

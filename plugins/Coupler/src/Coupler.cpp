@@ -30,6 +30,7 @@
 #include "alsa_bridge.h"
 #include "plugin_scan.h"
 #include "skin_merge.h"
+#include "xpl_preset.h"
 
 #include <atomic>
 #include <chrono>
@@ -52,7 +53,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.1.0";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.2.0";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 constexpr int kMaxEvents     = 512;     // MIDI events per slot per block
@@ -74,7 +75,8 @@ enum : int
     kSlotBase = 1,
     kPadsToSound = kSlotBase + kSlots * kParamsPerSlot,
     kProxyBase,
-    kNumParams = kProxyBase + kSlots * kProxies
+    kPresetBase = kProxyBase + kSlots * kProxies,   // 2.2: "Seq Preset", "Sound Preset" (the hosted plugin's programs)
+    kNumParams = kPresetBase + kSlots
 };
 inline int slotParam(int slot, int which) { return kSlotBase + slot * kParamsPerSlot + which; }
 inline int proxyParam(int slot, int k) { return kProxyBase + slot * kProxies + k; }
@@ -164,6 +166,10 @@ public:
                 const std::string nm = std::string(kSlotShort[s]) + " P" + std::to_string(k + 1);
                 addParam(mpc::floatParam(id.c_str(), nm.c_str(), 0.0f, 1.0f, 0.0f, "", 3));
             }
+        // 2.2, appended: step through the hosted plugin's own presets (VST programs) by name
+        for (int s = 0; s < kSlots; ++s)
+            addParam(mpc::floatParam((std::string(kSlotId[s]) + "_preset").c_str(), (std::string(kSlotShort[s]) + " Preset").c_str(),
+                                     0.0f, 1.0f, 0.0f, "", 3));
 
         own_ = mpc::pluginFolder();
         plugins_ = scanPlugins(own_);
@@ -314,7 +320,12 @@ public:
     void parameterChanged(int index, float plainValue) override
     {
         if (tlQuiet_) return;   // Coupler itself is writing the value (it came from the hosted plugin)
-        if (index >= kProxyBase && index < kNumParams)
+        if (index >= kPresetBase && index < kNumParams)
+        {
+            const int s = index - kPresetBase;
+            if (!restoring_.load() && nowMs() - bornAt_ > 3000) slots_[s].presetWanted.store(true, std::memory_order_release);
+        }
+        else if (index >= kProxyBase && index < kPresetBase)
         {
             const int s = (index - kProxyBase) / kProxies, k = (index - kProxyBase) % kProxies;
             slots_[s].proxyDirty[k / 32].fetch_or(1u << (k % 32), std::memory_order_acq_rel);
@@ -337,7 +348,7 @@ public:
 
     bool formatName(int index, std::string& out) override
     {
-        if (index < kProxyBase || index >= kNumParams) return false;
+        if (index < kProxyBase || index >= kPresetBase) return false;
         const int s = (index - kProxyBase) / kProxies, k = (index - kProxyBase) % kProxies;
         std::lock_guard<std::mutex> lk(uiMutex_);
         if (!slots_[s].ui) return false;   // empty slot: the static name ("Seq P1"); its knobs are hidden anyway
@@ -347,14 +358,15 @@ public:
 
     bool formatLabel(int index, std::string& out) override
     {
-        if (index < kProxyBase || index >= kNumParams) return false;
+        if (index < kProxyBase || index >= kPresetBase) return false;
         out = innerText(index, effGetParamLabel);
         return true;
     }
 
     bool formatValue(int index, float plainValue, std::string& out) override
     {
-        if (index >= kProxyBase && index < kNumParams) { out = innerText(index, effGetParamDisplay); return true; }
+        if (index >= kProxyBase && index < kPresetBase) { out = innerText(index, effGetParamDisplay); return true; }
+        if (index >= kPresetBase && index < kNumParams) { out = presetText(index - kPresetBase, plainValue); return true; }
         if (index >= kSlotBase && index < kPadsToSound)
         {
             const int s = (index - kSlotBase) / kParamsPerSlot, w = (index - kSlotBase) % kParamsPerSlot;
@@ -468,7 +480,7 @@ public:
                 sl.configDirty.store(false, std::memory_order_release);
             }
         }
-        for (int s = 0; s < kSlots; ++s) { refreshProxies(s); syncPanel(s); }
+        for (int s = 0; s < kSlots; ++s) { scanPresets(s, true); refreshProxies(s); syncPreset(s); syncPanel(s); }
         displayUpdatePending_.store(true, std::memory_order_release);
         restoring_.store(false);
     }
@@ -545,6 +557,9 @@ private:
         int loadedIndex = 0;                     // plugin index of `ui` (loaderMutex_)
         std::atomic<bool> configDirty{false};
         std::atomic<long long> pickerMovedAt{0}; // last turn of the picker (any thread)
+        std::atomic<bool> presetWanted{false};   // the user turned the Preset knob
+        std::vector<xpl::Entry> presetFiles;     // the loaded plugin's .xpl presets, if it has no programs (uiMutex_)
+        int presetFileIndex = 0;                 // the .xpl last loaded (uiMutex_)
         std::atomic<uint32_t> proxyDirty[kProxies / 32] = {};
         std::atomic<bool> proxySyncing{false};
         std::atomic<int> favoriteWanted{-1};     // the user tapped Favorite: 1 add, 0 remove
@@ -698,7 +713,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2100;
+        info.version      = 2200;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -860,6 +875,116 @@ private:
         markAutomate(slotParam(s, spPanel));
         markAutomate(slotParam(s, spFavorite));
         displayUpdatePending_.store(true, std::memory_order_release);
+    }
+
+    // ----- presets: the hosted plugin's programs, or its .xpl files ------------------------------
+    // A plugin with VST programs steps through those; one without (most SDK plugins ship .xpl files instead) steps
+    // through the files in its Presets/ folder, loaded with effSetChunk the way the MPC loads them.
+    static int programCount(Hosted* h) { return (h && h->fx && h->fx->numPrograms > 1) ? h->fx->numPrograms : 0; }
+    int presetCount(int s, Hosted* h) const   // uiMutex_
+    {
+        const int n = programCount(h);
+        return n > 1 ? n : (h ? (int)slots_[s].presetFiles.size() : 0);
+    }
+    static int presetIndexOf(float v, int n) { return n <= 1 ? 0 : mpc::clamp((int)std::lround(mpc::clamp(v, 0.0f, 1.0f) * (float)(n - 1)), 0, n - 1); }
+    static float presetValueOf(int i, int n) { return n <= 1 ? 0.0f : mpc::clamp((float)i / (float)(n - 1), 0.0f, 1.0f); }
+
+    std::string presetText(int s, float v)
+    {
+        std::lock_guard<std::mutex> lk(uiMutex_);
+        Hosted* h = slots_[s].ui;
+        if (!h) return "-";
+        const int n = presetCount(s, h);
+        if (n < 1 || (n == 1 && programCount(h) > 1)) return "No presets";
+        const int i = presetIndexOf(v, n);
+        char buf[256] = {0};
+        if (programCount(h) > 1)
+        {
+            if (!h->fx->dispatcher(h->fx, effGetProgramNameIndexed, i, -1, buf, 0.0f) || !buf[0])
+                std::snprintf(buf, sizeof(buf), "Preset %d", i + 1);
+            buf[63] = 0;
+            return std::to_string(i + 1) + " " + buf;
+        }
+        return std::to_string(i + 1) + " " + slots_[s].presetFiles[(size_t)i].name;
+    }
+
+    // A new plugin in slot s (worker / project load): read its preset files.
+    // keep: a project load, where the saved Preset knob says which file the restored state came from.
+    void scanPresets(int s, bool keep = false)
+    {
+        std::vector<xpl::Entry> files;
+        int idx = -1;
+        {
+            std::lock_guard<std::mutex> lk(uiMutex_);
+            Hosted* h = slots_[s].ui;
+            if (h && programCount(h) <= 1) idx = h->pluginIndex;
+        }
+        if (idx > 0) files = xpl::list(plugins_[(size_t)idx - 1].dir);
+        std::lock_guard<std::mutex> lk(uiMutex_);
+        slots_[s].presetFiles.swap(files);
+        slots_[s].presetFileIndex = keep ? presetIndexOf(getNormalised(kPresetBase + s), (int)slots_[s].presetFiles.size()) : 0;
+    }
+
+    // The Preset knob moved (worker): switch the hosted plugin's program or load the chosen file.
+    void applyPreset(int s)
+    {
+        bool changed = false;
+        {
+            std::lock_guard<std::mutex> lk(uiMutex_);
+            Slot& sl = slots_[s];
+            Hosted* h = sl.ui;
+            const int n = presetCount(s, h);
+            if (h && n >= 1)
+            {
+                const int want = presetIndexOf(getNormalised(kPresetBase + s), n);
+                if (programCount(h) > 1)
+                {
+                    if ((int)h->fx->dispatcher(h->fx, effGetProgram, 0, 0, nullptr, 0.0f) != want)
+                    {
+                        h->fx->dispatcher(h->fx, effBeginSetProgram, 0, 0, nullptr, 0.0f);
+                        h->fx->dispatcher(h->fx, effSetProgram, 0, want, nullptr, 0.0f);
+                        h->fx->dispatcher(h->fx, effEndSetProgram, 0, 0, nullptr, 0.0f);
+                        changed = true;
+                    }
+                }
+                else if (want != sl.presetFileIndex)
+                {
+                    xpl::State st = xpl::read(sl.presetFiles[(size_t)want].path);
+                    if ((st.kind == xpl::State::BankChunk || st.kind == xpl::State::ProgramChunk) && (h->fx->flags & effFlagsProgramChunks))
+                        h->fx->dispatcher(h->fx, effSetChunk, st.kind == xpl::State::ProgramChunk ? 1 : 0, (VstIntPtr)st.chunk.size(),
+                                          st.chunk.data(), 0.0f);
+                    else if (st.kind == xpl::State::Values)
+                        for (size_t k = 0; k < st.values.size() && (int)k < h->fx->numParams; ++k) h->fx->setParameter(h->fx, (int)k, st.values[k]);
+                    else
+                        mpc::log("Coupler: cannot load preset %s", sl.presetFiles[(size_t)want].path.c_str());
+                    sl.presetFileIndex = want;
+                    changed = true;
+                }
+            }
+        }
+        if (changed) refreshProxies(s);
+        displayUpdatePending_.store(true, std::memory_order_release);
+    }
+
+    // Put the Preset knob where the hosted plugin is (after a load, or a program change it made itself).
+    void syncPreset(int s)
+    {
+        float v = 0.0f;
+        {
+            std::lock_guard<std::mutex> lk(uiMutex_);
+            Hosted* h = slots_[s].ui;
+            const int n = presetCount(s, h);
+            if (programCount(h) > 1) v = presetValueOf((int)h->fx->dispatcher(h->fx, effGetProgram, 0, 0, nullptr, 0.0f), n);
+            else v = presetValueOf(slots_[s].presetFileIndex, n);
+        }
+        const int pi = kPresetBase + s;
+        if (std::fabs(getNormalised(pi) - v) > 1e-6f)
+        {
+            tlQuiet_ = true;
+            setNormalised(pi, v);
+            tlQuiet_ = false;
+            markAutomate(pi);
+        }
     }
 
     // ----- favorites and the skin ------------------------------------------------------------
@@ -1166,6 +1291,11 @@ private:
                 const int fw = sl.favoriteWanted.exchange(-1, std::memory_order_acq_rel);
                 if (fw >= 0) toggleFavorite(s, fw == 1);
                 if (sl.panelTouched.exchange(false, std::memory_order_acq_rel)) syncPanel(s);
+                if (sl.presetWanted.exchange(false, std::memory_order_acq_rel))
+                {
+                    std::lock_guard<std::mutex> loadLock(loaderMutex_);
+                    applyPreset(s);
+                }
                 if (!sl.configDirty.exchange(false, std::memory_order_acq_rel)) continue;
                 std::lock_guard<std::mutex> loadLock(loaderMutex_);
                 const int want = pluginIndexOf(getNormalised(slotParam(s, spPlugin)));
@@ -1188,7 +1318,9 @@ private:
                     install(s, h, want);
                     alsa_.setSlot(s, h ? plugins_[(size_t)want - 1].name : std::string());
                 }
+                if (changed) scanPresets(s);
                 refreshProxies(s);
+                syncPreset(s);
                 if (changed) syncPanel(s);
                 any = true;
             }

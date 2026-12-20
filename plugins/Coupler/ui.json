@@ -48,7 +48,15 @@
           "param": "Pads to Sound",
           "widget": "switch"
         },
-        "empty"
+        "empty",
+        {
+          "param": "Seq Preset",
+          "widget": "knob"
+        },
+        {
+          "param": "Sound Preset",
+          "widget": "knob"
+        }
       ]
     },
     {
