@@ -409,6 +409,9 @@ public:
     virtual bool formatName(int index, std::string& out) { (void)index; (void)out; return false; }
     // Optional: a unit label that changes at run time (UI thread only). Return false to use Param::unit.
     virtual bool formatLabel(int index, std::string& out) { (void)index; (void)out; return false; }
+    // Optional: report a float parameter to the host as whole steps lo..hi (the host may then move it one step per
+    // knob detent). Decided at run time, e.g. from files found on the drive. Return false to report nothing.
+    virtual bool integerSteps(int index, int& lo, int& hi) { (void)index; (void)lo; (void)hi; return false; }
 
     // ----- parameter declaration (call from your constructor) --------------
     int addParam(const Param& p)
@@ -986,8 +989,11 @@ inline VstIntPtr dispatcher(AEffect* e, VstInt32 opcode, VstInt32 index, VstIntP
             copyString(pp->label, sizeof(pp->label), pr.name.c_str());
             copyString(pp->shortLabel, sizeof(pp->shortLabel), pr.name.c_str());
             if (pr.kind == Param::Kind::Bool) pp->flags |= kVstParameterIsSwitch;
+            int lo = 0, hi = 0;
             if (pr.kind == Param::Kind::Int || pr.kind == Param::Kind::Choice)
             { pp->flags |= kVstParameterUsesIntegerMinMax | kVstParameterUsesIntStep; pp->minInteger = (VstInt32)pr.min; pp->maxInteger = (VstInt32)pr.max; pp->stepInteger = 1; pp->largeStepInteger = 1; }
+            else if (p->integerSteps(index, lo, hi) && hi > lo)
+            { pp->flags |= kVstParameterUsesIntegerMinMax | kVstParameterUsesIntStep; pp->minInteger = lo; pp->maxInteger = hi; pp->stepInteger = 1; pp->largeStepInteger = 1; }
             return 1;
         }
 

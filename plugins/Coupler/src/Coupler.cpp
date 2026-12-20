@@ -53,7 +53,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.2.4";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.2.5";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 constexpr int kMaxEvents     = 512;     // MIDI events per slot per block
@@ -63,7 +63,7 @@ constexpr int kMaxFavorites  = 12;      // per slot (8 until 2.2.2; the 400 MB a
 constexpr int kPanelSteps    = kMaxFavorites + 1;   // Panel parameter: 0 = generic knobs, 1..12 = favorite position
 constexpr int kGenericPages  = 8;       // 16 knobs each
 constexpr int kMaxPages      = 8;       // pages per slot, all on its one function key
-constexpr int kPickerSettleMs = 1500;     // load a plugin only once the picker has rested this long (turning stays smooth)
+constexpr int kPickerSettleMs = 2000;     // load a plugin only once the picker has rested this long (turning stays smooth)
 constexpr double kArtBudgetMB = 400.0;  // decoded pictures of all favorite panels together
 
 // ----- parameter layout (never reorder once projects exist) -------------------
@@ -380,7 +380,11 @@ public:
             const int s = (index - kSlotBase) / kParamsPerSlot, w = (index - kSlotBase) % kParamsPerSlot;
             if (w == spPlugin)
             {
-                slots_[s].pickerMovedAt.store(nowMs(), std::memory_order_release);
+                // Restart the wait only when the choice itself changed: the MPC can send the same value again and
+                // again (a held Q-Link, automation, redraws), which kept the wait from ever ending (2.2.4).
+                const int choice = pluginIndexOf(plainValue);
+                if (slots_[s].pickerChoice.exchange(choice, std::memory_order_acq_rel) != choice)
+                    slots_[s].pickerMovedAt.store(nowMs(), std::memory_order_release);
                 slots_[s].configDirty.store(true, std::memory_order_release);
             }
             else if (w == spPanel) slots_[s].panelTouched.store(true, std::memory_order_release);   // Coupler sets it: put it back
@@ -408,6 +412,14 @@ public:
         if (!slots_[s].ui) return false;   // empty slot: the static name ("Seq P1"); its knobs are hidden anyway
         out = slots_[s].proxyName[(size_t)k];
         return true;
+    }
+
+    // The pickers move one plugin per Q-Link detent (the list is known once the drives are scanned).
+    bool integerSteps(int index, int& lo, int& hi) override
+    {
+        if (index != slotParam(0, spPlugin) && index != slotParam(1, spPlugin)) return false;
+        lo = 0; hi = (int)plugins_.size();
+        return hi > 0;
     }
 
     bool formatLabel(int index, std::string& out) override
@@ -626,7 +638,8 @@ private:
         Hosted* ui = nullptr;                    // newest instance, for UI-thread queries (uiMutex_)
         int loadedIndex = 0;                     // plugin index of `ui` (loaderMutex_)
         std::atomic<bool> configDirty{false};
-        std::atomic<long long> pickerMovedAt{0}; // last turn of the picker (any thread)
+        std::atomic<long long> pickerMovedAt{0}; // last time the picker's choice changed (any thread)
+        std::atomic<int> pickerChoice{-1};       // the choice it changed to
         std::atomic<bool> presetWanted{false};   // the user turned the Preset knob
         std::vector<xpl::Entry> presetFiles;     // the loaded plugin's .xpl presets, if it has no programs (uiMutex_)
         int presetFileIndex = 0;                 // the .xpl last loaded (uiMutex_)
@@ -783,7 +796,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2204;
+        info.version      = 2205;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;

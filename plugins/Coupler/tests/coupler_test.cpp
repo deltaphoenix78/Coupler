@@ -122,7 +122,7 @@ struct Rack
     }
 };
 
-static void settle() { std::this_thread::sleep_for(std::chrono::milliseconds(1800)); }   // the picker waits 1.5 s before loading
+static void settle() { std::this_thread::sleep_for(std::chrono::milliseconds(2300)); }   // the picker waits 2 s before loading
 
 
 static std::string readFile(const std::string& p) { std::string s; FILE* f = std::fopen(p.c_str(), "rb"); if (!f) return s; char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) s.append(b, n); std::fclose(f); return s; }
@@ -217,6 +217,14 @@ int main(int argc, char** argv)
         CHECK(menu[0].rfind("None (", 0) == 0 && has("Pulse Seq") && has("Simple Synth") && !has("Coupler") && !has("Lanes"),
               "the menu lists the sequencers and synths, never Coupler or Lanes");
 
+        {
+            VstParameterProperties pp;
+            std::memset(&pp, 0, sizeof pp);
+            rack.fx->dispatcher(rack.fx, effGetParameterProperties, kSndPlugin, 0, &pp, 0.0f);
+            std::printf("INFO  Sound Source picker steps: %d..%d (flags %d)\n", pp.minInteger, pp.maxInteger, pp.flags);
+            CHECK((pp.flags & kVstParameterUsesIntStep) && pp.minInteger == 0 && pp.maxInteger + 1 == (int)menu.size(),
+                  "the pickers report one step per plugin (one Q-Link detent each)");
+        }
         // 2. sequencer -> sound source, no track MIDI
         CHECK(rack.choose("Sequencer", "Pulse Seq", 64), "load Pulse Seq as the sequencer");
         CHECK(rack.choose("Sound Source", "Simple Synth", 64), "load Simple Synth as the sound source");
