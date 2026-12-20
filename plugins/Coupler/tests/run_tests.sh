@@ -39,6 +39,8 @@ fi
 c++ -std=c++17 -O1 -I"$SDK/framework" "$P/tests/coupler_test.cpp" -ldl -lpthread -o "$P/build/coupler_test"
 set +e
 "$P/build/coupler_test" "$D/deltaphoenix78 - VST - Coupler/VST/native/coupler.so"; rc=$?
+# a second process is a new MPC run: the favorite saved above now has its panel in the skin
+"$P/build/coupler_test" "$D/deltaphoenix78 - VST - Coupler/VST/native/coupler.so" --restart || rc=1
 set -e
 # the skin Coupler wrote (with a favorite's panel in it) must still pass the SDK's checks
 python3 tools/validate.py "$D/deltaphoenix78 - VST - Coupler" | tail -1

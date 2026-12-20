@@ -122,30 +122,85 @@ struct Rack
     }
 };
 
-static void settle() { std::this_thread::sleep_for(std::chrono::milliseconds(600)); }   // the picker waits 350 ms before loading
+static void settle() { std::this_thread::sleep_for(std::chrono::milliseconds(800)); }   // the picker waits 500 ms before loading
 
 
 static std::string readFile(const std::string& p) { std::string s; FILE* f = std::fopen(p.c_str(), "rb"); if (!f) return s; char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) s.append(b, n); std::fclose(f); return s; }
 
 constexpr int kSeqPlugin = 1, kSeqFav = 4, kSeqPanel = 5, kSndPlugin = 6, kSndFav = 9, kSndPanel = 10, kPads = 11, kProxy = 12;
+constexpr int kQl = kProxy + 2048 + 2;   // Q-Link parameters: 128 per slot, 16 per page
+
+// "Q-Link <q>" of the Screen Mode map entry for Tab/SubTab in a Q-Links.json text, or -1.
+static int qlinkOf(const std::string& text, int tab, int sub, int q)
+{
+    std::string j;
+    for (char c : text) if (c != ' ' && c != '\n' && c != '\r' && c != '\t') j.push_back(c);
+    const std::string head = "\"Tab\":" + std::to_string(tab) + ",";
+    for (size_t p = j.find(head); p != std::string::npos; p = j.find(head, p + 1))
+    {
+        const size_t sp = j.find("\"SubTab\":", p);
+        if (sp == std::string::npos || std::atoi(j.c_str() + sp + 9) != sub) continue;
+        const std::string key = "\"Q-Link" + std::to_string(q) + "\":";
+        const size_t kp = j.find(key, sp);
+        return kp == std::string::npos ? -1 : std::atoi(j.c_str() + kp + key.size());
+    }
+    return -1;
+}
 
 int main(int argc, char** argv)
 {
     if (argc < 2) { std::printf("usage: coupler_test <coupler.so>\n"); return 1; }
     const std::string so = argv[1];
     const std::string folder = so.substr(0, so.rfind("/VST/"));
-    std::remove((folder + "/favorites.txt").c_str());
+    const bool restart = argc > 2 && std::string(argv[2]) == "--restart";   // a new MPC run after the first test
+    if (!restart) std::remove((folder + "/favorites.txt").c_str());
     std::memset(&gTime, 0, sizeof(gTime));
     gTime.sampleRate = 44100; gTime.tempo = 120; gTime.timeSigNumerator = 4; gTime.timeSigDenominator = 4;
     gTime.flags = kVstTransportPlaying | kVstTempoValid | kVstPpqPosValid | kVstTimeSigValid;
     void* lib = dlopen(so.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!lib) { std::printf("cannot load: %s\n", dlerror()); return 1; }
 
+    if (restart)
+    {
+        // 10. after a restart the favorite shows its own panel, and the Q-Links drive it (and the knob pages)
+        Rack rack(lib);
+        CHECK(rack.choose("Sequencer", "Pulse Seq", 64) && rack.choose("Sound Source", "Simple Synth", 64), "load Pulse Seq and Simple Synth");
+        settle(); settle();
+        rack.render(0.05);
+        std::printf("INFO  Sound Panel says: %s\n", rack.display(kSndPanel).c_str());
+        CHECK(rack.display(kSndPanel) == "Own panel", "the favorite's own panel shows after the restart");
+        const std::string q = readFile(folder + "/Plugin Skins/Q-Links.json");
+        const std::string tui = readFile(folder + "/Plugin Skins/TUI.json");
+        const int sndQ13 = qlinkOf(q, 3, 1, 13), seqQ13 = qlinkOf(q, 2, 1, 13);
+        std::printf("INFO  Q-Link 13 on SOUND 1 -> parameter %d, on SEQ 1 -> %d\n", sndQ13, seqQ13);
+        CHECK(sndQ13 == kQl + 128 + 12 && seqQ13 == kQl + 12, "each page's Q-Links drive that page's Q-Link parameters");
+        CHECK(tui.find("\"Parameter " + std::to_string(sndQ13) + "\"") != std::string::npos,
+              "the favorite panel's control on that Q-Link is bound to it (so the MPC highlights it)");
+        CHECK(tui.find("\"SEQ 8\"") != std::string::npos && tui.find("\"SEQ 9\"") == std::string::npos && tui.find("\"SOUND 1\",\"fnKeyIndex\":2") != std::string::npos,
+              "each slot has 8 pages on one function key");
+        rack.refreshNames();
+        for (int which = 0; which < 2; ++which)
+        {
+            const int ql = which ? sndQ13 : seqQ13;
+            if (ql < 0) { CHECK(false, "no Q-Link parameter"); continue; }
+            rack.fx->setParameter(rack.fx, ql, 0.0f);
+            rack.render(0.05);
+            const std::string a = rack.display(ql);
+            rack.fx->setParameter(rack.fx, ql, 1.0f);
+            rack.render(0.05);
+            const std::string b = rack.display(ql);
+            std::printf("INFO  %s Q-Link 13 '%s': %s -> %s\n", which ? "SOUND 1 (own panel)" : "SEQ 1 (knobs)", rack.names[(size_t)ql].c_str(), a.c_str(), b.c_str());
+            CHECK(!rack.names[(size_t)ql].empty() && a != b, "turning Q-Link 13 on %s changes the hosted plugin's control", which ? "the favorite's panel" : "a knob page");
+        }
+        std::printf("\n%s (%d failure%s)\n", gFails ? "FAILED" : "ALL PASSED", gFails, gFails == 1 ? "" : "s");
+        return gFails ? 1 : 0;
+    }
+
     std::vector<uint8_t> saved;
     bool hasPortSeq = false;
     {
         Rack rack(lib);
-        CHECK(rack.numParams == 12 + 2048 + 2, "parameter count %d", rack.numParams);
+        CHECK(rack.numParams == 12 + 2048 + 2 + 256, "parameter count %d", rack.numParams);
         // 1. the plugin menu
         std::vector<std::string> menu;
         std::string all;
@@ -202,8 +257,8 @@ int main(int argc, char** argv)
             CHECK(unchanged, "turning the picker quickly does not load each plugin on the way");
             CHECK(rack.names[kProxy] == seqFirst, "back on the first choice, the same sequencer is loaded");
             const std::string tui0 = readFile(folder + "/Plugin Skins/TUI.json");
-            CHECK(tui0.find("\"SEQ 15\"") != std::string::npos && tui0.find("\"SOUND 15\"") != std::string::npos,
-                  "each slot has 15 pages (on two function keys)");
+            CHECK(tui0.find("\"SEQ 8\"") != std::string::npos && tui0.find("\"SOUND 8\"") != std::string::npos,
+                  "each slot has 8 pages");
             CHECK(tui0.find("\"qlinkBoundsData\":[]") == std::string::npos, "every page has Q-Link groups");
         }
 

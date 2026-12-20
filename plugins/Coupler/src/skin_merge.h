@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <functional>
 #include <set>
 #include <string>
 #include <vector>
@@ -48,6 +49,11 @@ struct Slot
     int genericPages = 0;
     std::string genericEnable;                // e.g. "IndexedEnabling/0/9/Parameter 5"
     const Value* qlinkBounds = nullptr;       // qlinkBoundsData for every page (Q-Link groups); null: []
+    // Optional: rebind a control to another host parameter. Called for every handle that is exactly "Parameter N"
+    // with N one of this slot's proxies, on each page: (source index or -1 for the generic page, page, N - paramBase).
+    // Returns the host parameter to bind instead, or -1 to keep the proxy. Coupler binds the controls on a page's
+    // Q-Links to that page's Q-Link parameters this way, so the knobs turn them and the MPC highlights them.
+    std::function<int(int, int, int)> rebind;
 };
 
 struct Stats
@@ -129,6 +135,24 @@ inline std::string shiftParams(const std::string& s, int base, int count)
     return o;
 }
 
+// Rewrite every string that is exactly "Parameter N" (lo <= N < hi) through f(N - lo); -1 keeps it.
+inline void rebindParams(Value& v, int lo, int hi, const std::function<int(int)>& f)
+{
+    static const char* kP = "Parameter ";
+    if (v.type == Value::String)
+    {
+        if (v.text.compare(0, 10, kP) != 0 || v.text.size() <= 10) return;
+        long n = 0;
+        for (size_t i = 10; i < v.text.size(); ++i) { const char c = v.text[i]; if (c < '0' || c > '9') return; n = n * 10 + (c - '0'); }
+        if (n < lo || n >= hi) return;
+        const int r = f((int)(n - lo));
+        if (r >= 0) v.text = "Parameter " + std::to_string(r);
+        return;
+    }
+    for (Value& i : v.items) rebindParams(i, lo, hi, f);
+    for (auto& kv : v.members) rebindParams(kv.second, lo, hi, f);
+}
+
 class Merger
 {
 public:
@@ -201,6 +225,14 @@ public:
     int maxParamOf(size_t i) const { return i < src_.size() ? src_[i].maxParam : -1; }
     bool usable(size_t i) const { return i < src_.size() && src_[i].ok; }
     size_t pageCount(size_t i) const { return i < src_.size() ? src_[i].tabs.size() : 0; }
+    // Function key and sub-tab (0-based) of source i's page k, as its own skin had them.
+    void pageKey(size_t i, size_t k, int& fn, int& sub) const
+    {
+        fn = 0; sub = 0;
+        if (i >= src_.size() || k >= src_[i].tabs.size()) return;
+        if (const Value* f = src_[i].tabs[k].get("fnKeyIndex")) fn = (int)f->asInt();
+        if (const Value* f = src_[i].tabs[k].get("fnKeySubIndex")) sub = (int)f->asInt();
+    }
     std::string pageName(size_t i, size_t k) const
     {
         if (i >= src_.size() || k >= src_[i].tabs.size()) return std::string();
@@ -247,6 +279,9 @@ public:
                 {
                     Value d = *cd;
                     transform(d, c, std::string());
+                    if (slot.rebind)
+                        rebindParams(d, slot.paramBase, slot.paramBase + slot.paramCount,
+                                     [&](int n) { return slot.rebind((int)i, (int)k, n); });
                     pageDef = prefix + "page" + std::to_string(k);
                     Value entry = Value::obj();
                     entry.add("key", Value::str(pageDef));
@@ -254,7 +289,26 @@ public:
                     defs.push(std::move(entry));
                 }
                 else if (const Value* cn = tab.get("componentName"))   // versions 2/3: a named root
+                {
                     pageDef = L.defNames.count(cn->text) ? prefix + cn->text : cn->text;
+                    if (slot.rebind && L.defNames.count(cn->text))   // a copy of the root for this page, rebound
+                        for (const Value& od : L.defs)
+                            if (const Value* key = od.get("key"))
+                                if (key->text == cn->text)
+                                {
+                                    Value nd = od;
+                                    if (Value* v = nd.get("value"))
+                                    {
+                                        transform(*v, c, std::string());
+                                        rebindParams(*v, slot.paramBase, slot.paramBase + slot.paramCount,
+                                                     [&](int n) { return slot.rebind((int)i, (int)k, n); });
+                                    }
+                                    pageDef = prefix + "qlpage" + std::to_string(k);
+                                    nd.get("key")->text = pageDef;
+                                    defs.push(std::move(nd));
+                                    break;
+                                }
+                }
                 if (pageDef.empty()) continue;
                 ++st.pages;
                 pageEntries[k].push(pageEntry(pageDef, slot.pickerParam < 0 ? std::string() :   // < 0: always shown
@@ -272,6 +326,8 @@ public:
             static const std::set<std::string> kNoNames;
             Ctx c{std::string(), &kNoNames, slot.paramBase - slot.genericTemplateBase + k * slot.genericStride, 1 << 30, std::string()};
             transform(d, c, std::string());
+            if (slot.rebind)
+                rebindParams(d, slot.paramBase, slot.paramBase + slot.paramCount, [&](int n) { return slot.rebind(-1, k, n); });
             const std::string def = "s" + std::to_string(slotIndex) + "gen" + std::to_string(k);
             Value entry = Value::obj();
             entry.add("key", Value::str(def));
