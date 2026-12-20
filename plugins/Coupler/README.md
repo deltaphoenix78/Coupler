@@ -51,7 +51,7 @@ ports and leave it on only for Coupler Seq Out.
 
 ## SETUP page (F4)
 
-- **Seq Lock / Sound Lock**: while on, that slot's picker can't change the plugin (it springs back), so nobody swaps a
+- **Seq Lock / Sound Lock** (on RACK): while on, that slot's picker can't change the plugin (it springs back), so nobody swaps a
   plugin by accident while it plays. Projects and Coupler presets still load their plugins.
 - **Seq List**: **Sequencers** (default) lists only plugins that can send MIDI; **All Plugins** lists every
   instrument. Coupler can't read "sequencer" from a plugin's files, so it looks inside each plugin's library for an

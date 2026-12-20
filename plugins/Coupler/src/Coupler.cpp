@@ -54,7 +54,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.5.0";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.5.1";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -453,6 +453,8 @@ public:
         {
             // a Q-Link moved: pass it to the proxy it stands for, and remember which MPC bank it is in
             const int s = (index - kQlBase) / kQlPerSlot, r = (index - kQlBase) % kQlPerSlot;
+            // the value Coupler itself just gave it, coming back (the MPC can echo what it is told): not a turn
+            if (const int t0 = qlTarget(s, r / 16, r % 16); t0 >= 0 && std::fabs(getNormalised(index) - getNormalised(proxyParam(s, t0))) < 1e-6f) return;
             if (gSessionQlKnown) slots_[s].qlBank[r / 16].store(gSessionQl.posOf[s][r / 16][r % 16] / 4, std::memory_order_relaxed);
             const int t = qlTarget(s, r / 16, r % 16);
             if (t >= 0)
@@ -988,7 +990,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2500;
+        info.version      = 2501;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;

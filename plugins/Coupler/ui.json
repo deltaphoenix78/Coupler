@@ -59,6 +59,14 @@
         {
           "param": "Sound Preset",
           "widget": "knob"
+        },
+        {
+          "param": "Seq Lock",
+          "widget": "switch"
+        },
+        {
+          "param": "Sound Lock",
+          "widget": "switch"
         }
       ]
     },
@@ -134,14 +142,6 @@
     {
       "name": "SETUP",
       "controls": [
-        {
-          "param": "Seq Lock",
-          "widget": "switch"
-        },
-        {
-          "param": "Sound Lock",
-          "widget": "switch"
-        },
         {
           "param": "Seq List",
           "widget": "knob"
