@@ -54,7 +54,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.5.3";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.5.5";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -74,7 +74,9 @@ constexpr int kMaxAllPages   = 16;      // 2.4.1: a favorite's pages 9-16 go on 
 constexpr int kMaxTabs       = 32;      // the MPC's limit for one skin
 constexpr int kPickerDetents = 32;      // a picker knob has at least about this many detents (short lists get several per choice)
 constexpr int kPickerSettleMs = 2000;     // load a plugin only once the picker has rested this long (turning stays smooth)
-constexpr double kArtBudgetMB = 800.0;  // decoded pictures of all favorite panels together
+constexpr double kArtBudgetMB = 800.0;
+constexpr bool kSeqFilterOn = false;   // 2.5.5: off. On the MPC the Sequencers list stopped the sequencer playing the sound
+                                       // source (2.5.0-2.5.3; not reproduced in tests). Seq List stays as a parameter, unused.  // decoded pictures of all favorite panels together
 
 // ----- parameter layout (never reorder once projects exist) -------------------
 enum SlotParam : int { spPlugin = 0, spLevel, spMute, spFavorite, spPanel, kParamsPerSlot };
@@ -875,7 +877,7 @@ private:
     int listMode(int s) const
     {
         if (getBool(kFavOnlyBase + s)) return 1;
-        if (s == 0 && getNormalised(kSeqList) < 0.5f && midiChecked_.load(std::memory_order_acquire)) return 2;
+        if (kSeqFilterOn && s == 0 && getNormalised(kSeqList) < 0.5f && midiChecked_.load(std::memory_order_acquire)) return 2;
         return 0;
     }
     bool listed(int s) const { return listMode(s) != 0 && slots_[s].choiceCount.load(std::memory_order_acquire) > 0; }
@@ -967,7 +969,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2503;
+        info.version      = 2505;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1868,7 +1870,7 @@ private:
         while (running_.load())
         {
             bool any = false;
-            if (!midiChecked_.load(std::memory_order_acquire))   // one plugin per pass, so loads stay quick
+            if (kSeqFilterOn && !midiChecked_.load(std::memory_order_acquire))   // one plugin per pass, so loads stay quick
             {
                 if (midiNext_ < plugins_.size())
                 {

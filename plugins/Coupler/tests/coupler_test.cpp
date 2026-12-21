@@ -132,6 +132,7 @@ constexpr int kSeqPlugin = 1, kSeqFav = 4, kSeqPanel = 5, kSndPlugin = 6, kSndFa
 constexpr int kQl = kProxy + 2048 + 2;   // Q-Link parameters: 128 per slot, 16 per page
 constexpr int kClip = kQl + 256;         // Clip Mode: Live 0, Record 0.5, Play 1
 constexpr int kSeqFavOnly = kClip + 1, kSndFavOnly = kClip + 2, kSendSeq = kClip + 3, kSeqOutStatus = kClip + 4;
+constexpr bool kSeqFilterTest = false;   // 2.5.5: the filter is off (see Coupler.cpp kSeqFilterOn)
 constexpr int kSeqLock = kClip + 5 + 1536, kSndLock = kSeqLock + 1, kSeqList = kSeqLock + 2;   // 2.5
 
 // "Q-Link <q>" of the Screen Mode map entry for Tab/SubTab in a Q-Links.json text, or -1.
@@ -220,7 +221,7 @@ int main(int argc, char** argv)
             for (const std::string& m : seqMenu) txt += m + " | ";
             std::printf("INFO  Sequencer menu (Seq List: Sequencers): %s\n", txt.c_str());
             const bool synths = txt.find("Simple Synth") != std::string::npos || txt.find("aardvark") != std::string::npos;
-            CHECK(!synths && txt.find("Port Seq") != std::string::npos && rack.display(kSeqList) == "Sequencers",
+            CHECK(!kSeqFilterTest || !synths && txt.find("Port Seq") != std::string::npos && rack.display(kSeqList) == "Sequencers",
                   "Seq List 'Sequencers' lists the plugins that open an ALSA MIDI port, not the synths");
             CHECK(rack.display(kSndPlugin).rfind("None", 0) == 0, "(the Sound Source list is not filtered)");
             rack.fx->setParameter(rack.fx, kSeqPlugin, 0.0f);
