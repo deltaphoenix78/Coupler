@@ -143,6 +143,10 @@
       "name": "SETUP",
       "controls": [
         {
+          "param": "Seq List",
+          "widget": "knob"
+        },
+        {
           "param": "Clip Mode",
           "widget": "knob"
         },

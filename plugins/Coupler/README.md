@@ -11,7 +11,7 @@ on. Instrument only: it does not run on the MPC Sample.
 
 1. Copy `deltaphoenix78 - VST - Coupler` into a `VST2 Plugins` folder on any drive, and restart the MPC.
 2. Add **Coupler** to a track. On **RACK** (F1) turn **Sequencer** and **Sound Source** to pick plugins. The lists
-   hold every instrument in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads `None (N) v2.5.6`:
+   hold every instrument in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads `None (N) v2.6.0`:
    N plugins found, and the version that is running.
 3. Press play. The sequencer's notes go to the sound source, whether the sequencer sends them as VST MIDI or on its own
    ALSA MIDI port (STROBE, Euclid, Acid, Sixteen04...).
@@ -53,12 +53,20 @@ ports and leave it on only for Coupler Seq Out.
 
 - **Seq Lock / Sound Lock** (on RACK): while on, that slot's picker can't change the plugin (it springs back), so nobody swaps a
   plugin by accident while it plays. Projects and Coupler presets still load their plugins.
-- The Sequencer picker lists every instrument. (2.5.0-2.5.3 had a "Sequencers only" list; on the MPC it stopped the
-  sequencer playing the sound source, so 2.5.5 turned it off.)
+- **Seq List**: **Sequencers** (default) lists only plugins that can send MIDI; **All Plugins** lists every
+  instrument. Coupler can't read "sequencer" from a plugin's files, so it looks inside each plugin's library for an
+  ALSA MIDI port (`snd_seq_open` or `/dev/snd/seq`), which every MIDI-sending sequencer in the Open MPC catalog opens
+  and plain synths don't. A few synths with their own MIDI out (Acid, Daemon) are listed too; a plugin that makes
+  only sound (Sunflower) isn't. Each plugin is checked once, when Coupler is added, and remembered in
+  `Coupler plugin check.txt` beside the favorites (a new or updated plugin is checked the next time Coupler loads).
+  2.5.0-2.5.3 checked in the background and changed the list while a sequencer played, which silenced it on the MPC.
 - **Seq Favorites Only / Sound Favorites Only**: that slot's picker steps through None and its favorites only
   (a plugin already loaded stays in the list, so projects still open as saved).
 - **Send Seq to MPC**: also send the sequencer's notes out of Coupler Seq Out in Live mode.
 - **Seq Out**: the port's status. **Clip Mode**: as on RACK.
+
+**coupler-log.txt** in Coupler's folder records what it found and did (plugins, loads, ALSA ports linked, how many
+notes went where). If something goes wrong, send that file.
 
 ## Panels and favorites
 

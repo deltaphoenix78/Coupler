@@ -21,6 +21,7 @@
 #define LANES_ALSA_BRIDGE_H
 
 #include "mpc_plugin.h"
+#include "log_file.h"
 
 #include <atomic>
 #include <cctype>
@@ -344,7 +345,7 @@ private:
             if (best < 0) continue;
             clientSlot_[c.id].store(best);
             subscribeAll(c.id);
-            mpc::log("Coupler: listening to ALSA client %d \"%s\" for slot %d", c.id, c.name.c_str(), best);
+            lanes::clog("Coupler: listening to ALSA client %d \"%s\" for slot %d", c.id, c.name.c_str(), best);
         }
     }
 
@@ -443,7 +444,7 @@ private:
     {
         if (!openAlsa())
         {
-            mpc::log("Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source");
+            lanes::clog("Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source");
             available_.store(false);
             if (seq_ && f_close) f_close(seq_);
             seq_ = nullptr;

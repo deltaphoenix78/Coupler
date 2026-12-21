@@ -28,6 +28,7 @@
 
 #include "mpc_plugin.h"
 #include "alsa_bridge.h"
+#include "log_file.h"
 #include "plugin_scan.h"
 #include "skin_merge.h"
 #include "xpl_preset.h"
@@ -54,7 +55,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.5.6";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.6.0";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -75,8 +76,6 @@ constexpr int kMaxTabs       = 32;      // the MPC's limit for one skin
 constexpr int kPickerDetents = 32;      // a picker knob has at least about this many detents (short lists get several per choice)
 constexpr int kPickerSettleMs = 2000;     // load a plugin only once the picker has rested this long (turning stays smooth)
 constexpr double kArtBudgetMB = 800.0;
-constexpr bool kSeqFilterOn = false;   // 2.5.5: off. On the MPC the Sequencers list stopped the sequencer playing the sound
-                                       // source (2.5.0-2.5.3; not reproduced in tests). Seq List stays as a parameter, unused.  // decoded pictures of all favorite panels together
 
 // ----- parameter layout (never reorder once projects exist) -------------------
 enum SlotParam : int { spPlugin = 0, spLevel, spMute, spFavorite, spPanel, kParamsPerSlot };
@@ -264,8 +263,10 @@ public:
 
         own_ = mpc::pluginFolder();
         plugins_ = scanPlugins(own_);
+        if (!own_.empty()) lanes::logOpen(own_ + "/coupler-log.txt", (std::string("Coupler ") + kVersionText).c_str());
         sendsMidi_.reset(new std::atomic<uint8_t>[plugins_.size() + 1]);
         for (size_t i = 0; i <= plugins_.size(); ++i) sendsMidi_[i].store(0, std::memory_order_relaxed);
+        checkMidiSenders();   // 2.6: once, here, before anything loads, so the Sequencer list never changes under a plugin
         loadFavorites(favorites_);
         {
             std::lock_guard<std::mutex> lk(gSessionMutex);
@@ -273,6 +274,7 @@ public:
         }
         writeSkin();             // brings the skin on disk in line with the favorites (and this version)
         alsa_.start("Coupler");  // catches sequencers that send on their own ALSA MIDI port
+        lanes::clog("instance %p started", (void*)this);
         running_.store(true);
         worker_ = std::thread([this] { workerLoop(); });
     }
@@ -383,6 +385,7 @@ public:
         }
         slots_[0].curCount = slots_[1].curCount = 0;
         runSlot(0, padsToSound ? nullptr : track, padsToSound ? 0 : numTrack, nullptr, 0, outL, outR, n, clip != cmPlay);
+        statSeqOut_.fetch_add((uint32_t)slots_[0].curCount, std::memory_order_relaxed);
         // 2.5.6: Seq Mute also pauses the sequencer's notes (most sequencers make no sound, so muting only their audio
         // did nothing). Note-offs still pass, and the sound source lets go of what it holds, so nothing hangs.
         const bool seqMuted = getBool(slotParam(0, spMute));
@@ -396,6 +399,8 @@ public:
         }
         if (clip == cmRecord || (clip == cmLive && getBool(kSendSeq)))   // out of "Coupler Seq Out", for a track to record
             for (int i = 0; i < slots_[0].curCount; ++i) alsa_.send(slots_[0].curOut[i]);
+        if (slots_[1].active.load(std::memory_order_relaxed))
+            statFed_.fetch_add((uint32_t)(slots_[0].curCount + (padsToSound ? numTrack : 0)), std::memory_order_relaxed);
         runSlot(1, padsToSound ? track : nullptr, padsToSound ? numTrack : 0,
                 slots_[0].curOut, slots_[0].curCount, outL, outR, n);
 
@@ -650,6 +655,7 @@ public:
                     sl.missingKind = kind;
                     sl.missingState = (index == 0) ? st : std::vector<uint8_t>();
                 }
+                lanes::clog("project: slot %s restores %s%s", kSlotId[s], folder.c_str(), index == 0 ? " (not installed)" : "");
                 rebuildChoices((int)s, index);   // the restored plugin is always in the list
                 setNormalised(slotParam((int)s, spPlugin), pickerValueOf((int)s, index));
                 if (index > 0) alsa_.beforeLoad((int)s);
@@ -803,7 +809,9 @@ private:
             return;
         }
 
+        const int before = sl.curCount;
         for (mpc::MidiEvent e; sl.curCount < kMaxEvents && alsa_.pop(s, e);) sl.curOut[sl.curCount++] = e;   // its ALSA port
+        statAlsa_[s].fetch_add((uint32_t)(sl.curCount - before), std::memory_order_relaxed);
 
         int numIn = 0;
         if (sl.notesOffPending)
@@ -888,7 +896,7 @@ private:
     int listMode(int s) const
     {
         if (getBool(kFavOnlyBase + s)) return 1;
-        if (kSeqFilterOn && s == 0 && getNormalised(kSeqList) < 0.5f && midiChecked_.load(std::memory_order_acquire)) return 2;
+        if (s == 0 && getNormalised(kSeqList) < 0.5f && midiChecked_.load(std::memory_order_acquire)) return 2;
         return 0;
     }
     bool listed(int s) const { return listMode(s) != 0 && slots_[s].choiceCount.load(std::memory_order_acquire) > 0; }
@@ -954,6 +962,9 @@ private:
         // the picker's value only changes meaning when the list mode changes, or when a short list changes
         const int mode = listed(s) ? listMode(s) : 0;
         if (mode == slots_[s].listApplied && mode == 0) return;
+        if (mode != slots_[s].listApplied)
+            lanes::clog("slot %s: picker list %d -> %d (%d choices), stays on %s", kSlotId[s], slots_[s].listApplied, mode,
+                        slots_[s].choiceCount.load(), loaded > 0 ? plugins_[(size_t)loaded - 1].name.c_str() : "None");
         slots_[s].listApplied = mode;
         pickerToLoaded(s, loaded);
     }
@@ -980,7 +991,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2506;
+        info.version      = 2600;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1000,7 +1011,7 @@ private:
         if (pluginIndex <= 0 || pluginIndex > (int)plugins_.size()) return nullptr;
         const PluginEntry& pe = plugins_[(size_t)pluginIndex - 1];
         void* lib = dlopen(pe.binary.c_str(), RTLD_NOW | RTLD_LOCAL);
-        if (!lib) { mpc::log("Coupler: cannot load %s: %s", pe.binary.c_str(), dlerror()); return nullptr; }
+        if (!lib) { lanes::clog("Coupler: cannot load %s: %s", pe.binary.c_str(), dlerror()); return nullptr; }
         typedef AEffect* (*MainProc)(audioMasterCallback);
         MainProc mainProc = reinterpret_cast<MainProc>(dlsym(lib, "VSTPluginMain"));
         if (!mainProc) { dlclose(lib); return nullptr; }
@@ -1011,7 +1022,7 @@ private:
         constructing_ = nullptr;
         if (!fx || fx->magic != kEffectMagic || !fx->processReplacing || !fx->dispatcher)
         {
-            mpc::log("Coupler: %s is not a usable plugin", pe.binary.c_str());
+            lanes::clog("Coupler: %s is not a usable plugin", pe.binary.c_str());
             delete h; dlclose(lib); return nullptr;
         }
         fx->user = h;
@@ -1020,7 +1031,7 @@ private:
         h->numOutputs = fx->numOutputs < 0 ? 0 : fx->numOutputs;
         if (h->numOutputs > kMaxChannels || h->numInputs > kMaxChannels)   // it would write past our buffers
         {
-            mpc::log("Coupler: %s has too many channels (%d in, %d out)", pe.binary.c_str(), h->numInputs, h->numOutputs);
+            lanes::clog("Coupler: %s has too many channels (%d in, %d out)", pe.binary.c_str(), h->numInputs, h->numOutputs);
             fx->dispatcher(fx, effClose, 0, 0, nullptr, 0.0f);
             delete h; dlclose(lib); return nullptr;
         }
@@ -1310,7 +1321,7 @@ private:
                     else if (st.kind == xpl::State::Values)
                         for (size_t k = 0; k < st.values.size() && (int)k < h->fx->numParams; ++k) h->fx->setParameter(h->fx, (int)k, st.values[k]);
                     else
-                        mpc::log("Coupler: cannot load preset %s", sl.presetFiles[(size_t)want].path.c_str());
+                        lanes::clog("Coupler: cannot load preset %s", sl.presetFiles[(size_t)want].path.c_str());
                     sl.presetFileIndex = want;
                     changed = true;
                 }
@@ -1343,6 +1354,60 @@ private:
 
     // ----- favorites and the skin ------------------------------------------------------------
     // Beside Coupler's folder, not in it: installing an update replaces the folder (2.2.3; it was inside until then).
+    // Which plugins can send MIDI (2.6): checked once per plugin file and remembered in "Coupler plugin check.txt"
+    // beside the favorites (size and date of each library, so an updated plugin is checked again).
+    std::string midiCachePath() const
+    {
+        const size_t slash = own_.rfind('/');
+        return (slash == std::string::npos ? own_ : own_.substr(0, slash)) + "/Coupler plugin check.txt";
+    }
+    void checkMidiSenders()
+    {
+        std::map<std::string, std::string> cache;   // binary path -> "size mtime flag"
+        std::string text;
+        if (!own_.empty() && skin::readText(midiCachePath(), text))
+        {
+            size_t pos = 0;
+            while (pos < text.size())
+            {
+                size_t eol = text.find('\n', pos);
+                if (eol == std::string::npos) eol = text.size();
+                const std::string line = text.substr(pos, eol - pos);
+                pos = eol + 1;
+                const size_t tab = line.find('\t');
+                if (line.empty() || line[0] == '#' || tab == std::string::npos) continue;
+                cache[line.substr(tab + 1)] = line.substr(0, tab);
+            }
+        }
+        std::string out = "# Coupler: which plugins can send MIDI (size date 1/0 <TAB> library). Delete to check again.\n";
+        int senders = 0, checked = 0;
+        for (size_t i = 0; i < plugins_.size(); ++i)
+        {
+            const std::string& bin = plugins_[i].binary;
+            long long size = -1, mtime = -1;
+#if !defined(_WIN32)
+            struct stat st;
+            if (stat(bin.c_str(), &st) == 0) { size = (long long)st.st_size; mtime = (long long)st.st_mtime; }
+#endif
+            const std::string key = std::to_string(size) + " " + std::to_string(mtime) + " ";
+            bool yes;
+            const auto it = cache.find(bin);
+            if (it != cache.end() && it->second.size() == key.size() + 1 && it->second.compare(0, key.size(), key) == 0)
+                yes = it->second.back() == '1';
+            else { yes = lanes::sendsMidi(bin); ++checked; }
+            sendsMidi_[i + 1].store(yes ? 2 : 1, std::memory_order_relaxed);
+            senders += yes ? 1 : 0;
+            out += key + (yes ? "1" : "0") + "\t" + bin + "\n";
+        }
+        if (!own_.empty() && out != text) writeAtomically(midiCachePath(), out);
+        midiChecked_.store(true, std::memory_order_release);
+        for (int s = 0; s < kSlots; ++s) rebuildChoices(s, 0);   // the lists are right from the start
+        for (int s = 0; s < kSlots; ++s) slots_[s].listApplied = listed(s) ? listMode(s) : 0;
+        lanes::clog("plugins: %d found, %d can send MIDI (%d checked now, the rest remembered)", (int)plugins_.size(), senders, checked);
+        for (size_t i = 0; i < plugins_.size(); ++i)
+            lanes::clog("  %s %s", sendsMidi_[i + 1].load() == 2 ? "MIDI " : "sound", plugins_[i].name.c_str());
+    }
+
     std::string favoritesPath() const
     {
         const size_t slash = own_.find_last_of('/');
@@ -1655,7 +1720,7 @@ private:
                 packed[(size_t)p].assign(used.begin(), used.end());
                 if ((int)packed[(size_t)p].size() > proxyTotal(s))
                 {
-                    mpc::log("Coupler: %s's panel uses %d parameters; only the first %d work", sources[i].name.c_str(),
+                    lanes::clog("Coupler: %s's panel uses %d parameters; only the first %d work", sources[i].name.c_str(),
                              (int)packed[(size_t)p].size(), proxyTotal(s));
                     packed[(size_t)p].resize((size_t)proxyTotal(s));
                 }
@@ -1881,18 +1946,16 @@ private:
         while (running_.load())
         {
             bool any = false;
-            if (kSeqFilterOn && !midiChecked_.load(std::memory_order_acquire))   // one plugin per pass, so loads stay quick
+            if (nowMs() - statAt_ >= 10000)   // what reached where, every 10 s while anything moves (the log)
             {
-                if (midiNext_ < plugins_.size())
-                {
-                    sendsMidi_[midiNext_ + 1].store(lanes::sendsMidi(plugins_[midiNext_].binary) ? 2 : 1, std::memory_order_relaxed);
-                    ++midiNext_;
-                }
-                if (midiNext_ >= plugins_.size())
-                {
-                    midiChecked_.store(true, std::memory_order_release);
-                    slots_[0].choicesDirty.store(true, std::memory_order_release);
-                }
+                statAt_ = nowMs();
+                const uint32_t seq = statSeqOut_.load(std::memory_order_relaxed), a0 = statAlsa_[0].load(std::memory_order_relaxed),
+                               a1 = statAlsa_[1].load(std::memory_order_relaxed), fed = statFed_.load(std::memory_order_relaxed);
+                if (seq != lastStat_[0] || a0 != lastStat_[1] || a1 != lastStat_[2] || fed != lastStat_[3])
+                    lanes::clog("events so far: sequencer out %u (its ALSA port %u, sound source's port %u), sound source in %u; "
+                                "clip %d, pads to sound %d, seq mute %d, seq list %d",
+                                seq, a0, a1, fed, getInt(kClipMode), (int)getBool(kPadsToSound), (int)getBool(slotParam(0, spMute)), listMode(0));
+                lastStat_[0] = seq; lastStat_[1] = a0; lastStat_[2] = a1; lastStat_[3] = fed;
             }
             for (int s = 0; s < kSlots; ++s)
             {
@@ -1949,6 +2012,9 @@ private:
                 }
                 if (changed)
                 {
+                    lanes::clog("slot %s: picker %.4f (list %d, %d choices) -> load %s (was %s)", kSlotId[s], getNormalised(slotParam(s, spPlugin)),
+                                listMode(s), slots_[s].choiceCount.load(), want > 0 ? plugins_[(size_t)want - 1].name.c_str() : "None",
+                                sl.loadedIndex > 0 ? plugins_[(size_t)sl.loadedIndex - 1].name.c_str() : "None");
                     if (want > 0) alsa_.beforeLoad(s);
                     Hosted* h = want > 0 ? load(s, want) : nullptr;
                     {
@@ -1974,7 +2040,9 @@ private:
     std::vector<PluginEntry> plugins_;
     std::unique_ptr<std::atomic<uint8_t>[]> sendsMidi_;   // per plugin index: 0 not checked, 1 no, 2 opens an ALSA MIDI port
     std::atomic<bool> midiChecked_{false};
-    size_t midiNext_ = 0;                                  // worker
+    std::atomic<uint32_t> statSeqOut_{0}, statFed_{0}, statAlsa_[kSlots] = {};   // audio thread counts, for the log
+    long long statAt_ = 0;                                 // worker
+    uint32_t lastStat_[4] = {};                            // worker
     std::mutex favMutex_;
     Favorites favorites_;                       // favMutex_
     std::map<std::string, double> artCache_;    // worker thread

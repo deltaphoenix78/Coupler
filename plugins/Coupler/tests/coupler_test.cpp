@@ -53,6 +53,7 @@ struct Rack
         fx->dispatcher(fx, effSetSampleRate, 0, 0, nullptr, 44100.0f);
         fx->dispatcher(fx, effSetBlockSize, 0, 128, nullptr, 0.0f);
         fx->dispatcher(fx, effOpen, 0, 0, nullptr, 0.0f);
+        fx->setParameter(fx, fx->numParams - 1, 1.0f);   // Seq List: All Plugins (the tests pick Pulse Seq; one test checks the list)
         fx->dispatcher(fx, effMainsChanged, 0, 1, nullptr, 0.0f);
         fx->dispatcher(fx, effStartProcess, 0, 0, nullptr, 0.0f);
         numParams = fx->numParams;
@@ -132,7 +133,7 @@ constexpr int kSeqPlugin = 1, kSeqFav = 4, kSeqPanel = 5, kSndPlugin = 6, kSndFa
 constexpr int kQl = kProxy + 2048 + 2;   // Q-Link parameters: 128 per slot, 16 per page
 constexpr int kClip = kQl + 256;         // Clip Mode: Live 0, Record 0.5, Play 1
 constexpr int kSeqFavOnly = kClip + 1, kSndFavOnly = kClip + 2, kSendSeq = kClip + 3, kSeqOutStatus = kClip + 4;
-constexpr bool kSeqFilterTest = false;   // 2.5.5: the filter is off (see Coupler.cpp kSeqFilterOn)
+constexpr bool kSeqFilterTest = true;    // 2.6: the Sequencers list is back (decided once at insert)
 constexpr int kSeqLock = kClip + 5 + 1536, kSndLock = kSeqLock + 1, kSeqList = kSeqLock + 2;   // 2.5
 
 // "Q-Link <q>" of the Screen Mode map entry for Tab/SubTab in a Q-Links.json text, or -1.
@@ -209,7 +210,8 @@ int main(int argc, char** argv)
         CHECK(rack.numParams == 12 + 2048 + 2 + 256 + 1 + 4 + 1536 + 3, "parameter count %d", rack.numParams);
         // 2.5: the Sequencer picker lists only plugins that can send MIDI by default; the tests below use them all
         {
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));   // the worker checks the plugins
+            rack.fx->setParameter(rack.fx, kSeqList, 0.0f);   // Sequencers (the default)
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
             std::vector<std::string> seqMenu;
             for (int k = 0; k <= 64; ++k)
             {
@@ -526,6 +528,36 @@ int main(int argc, char** argv)
         for (Ev* ev = nullptr; f_input(mpc, &ev) >= 0 && ev;) if (ev->type == 6 && ev->vel > 0) ++playOns;
         CHECK(playOns == 0, "in Clip Mode Play nothing goes out (the clip plays the sound source instead)");
     }
+    if (hasPortSeq)
+    {
+        // 8c. 2.6: with Seq List on Sequencers (the default), an ALSA-port sequencer plays the sound source, and again
+        // after the project is saved and opened (the 2.5 Sequencers list went silent here on the MPC)
+        std::vector<uint8_t> state;
+        {
+            Rack rack(lib);
+            rack.fx->setParameter(rack.fx, kSeqList, 0.0f);
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            CHECK(rack.choose("Sequencer", "Port Seq", 64) && rack.choose("Sound Source", "Simple Synth", 64), "Sequencers list: load Port Seq and Simple Synth");
+            settle();
+            rack.render(1.0, true);
+            const double rms = rack.render(1.5, true);
+            std::printf("INFO  Sequencers list, Port Seq -> Simple Synth: %.4f\n", rms);
+            CHECK(rms > 0.01, "with the Sequencers list the ALSA-port sequencer plays the sound source");
+            void* data = nullptr;
+            const VstIntPtr len = rack.fx->dispatcher(rack.fx, effGetChunk, 0, 0, &data, 0.0f);
+            state.assign((uint8_t*)data, (uint8_t*)data + len);
+        }
+        {
+            Rack rack(lib);
+            rack.fx->dispatcher(rack.fx, effSetChunk, 0, (VstIntPtr)state.size(), state.data(), 0.0f);
+            settle();
+            rack.render(1.0, true);
+            const double rms = rack.render(1.5, true);
+            std::printf("INFO  reopened: %s + %s (list %s), %.4f\n", rack.display(kSeqPlugin).c_str(), rack.display(kSndPlugin).c_str(),
+                        rack.display(kSeqList).c_str(), rms);
+            CHECK(rack.display(kSeqPlugin) == "Port Seq" && rms > 0.01, "reopened with the Sequencers list, it still plays");
+        }
+    }
     if (const char* extra = std::getenv("COUPLER_EXTRA_SEQ"))
     {
         // 9. a real community sequencer and synth built for this computer
@@ -542,6 +574,17 @@ int main(int argc, char** argv)
         settle(); settle(); settle();
         std::printf("INFO  favorite %s: Sound Panel says '%s'\n", synth, rack.display(kSndPanel).c_str());
         CHECK(rack.display(kSndFav) == "On", "%s becomes a favorite", synth);
+    }
+    {
+        // 2.6: the log and the remembered MIDI check
+        const std::string log = readFile(folder + "/coupler-log.txt");
+        const std::string cache = readFile(folder.substr(0, folder.rfind('/')) + "/Coupler plugin check.txt");
+        std::printf("INFO  log %d bytes, plugin check file %d bytes\n", (int)log.size(), (int)cache.size());
+        CHECK(log.find("can send MIDI") != std::string::npos && log.find("load Pulse Seq") != std::string::npos,
+              "coupler-log.txt says what was found and loaded");
+        CHECK(log.find("(0 checked now") != std::string::npos, "later instances use the remembered MIDI check");
+        CHECK(cache.find("Port Seq") != std::string::npos || cache.find("PortSeq") != std::string::npos || cache.find("port") != std::string::npos,
+              "the plugin check file lists the plugins");
     }
     std::printf("\n%s (%d failure%s)\n", gFails ? "FAILED" : "ALL PASSED", gFails, gFails == 1 ? "" : "s");
     return gFails ? 1 : 0;
