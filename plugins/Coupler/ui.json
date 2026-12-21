@@ -147,6 +147,10 @@
           "widget": "knob"
         },
         {
+          "param": "Sound List",
+          "widget": "knob"
+        },
+        {
           "param": "Clip Mode",
           "widget": "knob"
         },

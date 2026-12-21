@@ -55,7 +55,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.6.0";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.6.1";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -95,6 +95,7 @@ enum : int
     kExtraBase,                                     // 2.4.1: proxies 1024..1791 of each slot
     kLockBase = kExtraBase + kSeqExtra,             // 2.5: "Seq Lock", "Sound Lock" (the picker can't change the plugin)
     kSeqList = kLockBase + kSlots,                  // 2.5: Sequencer picker lists "Sequencers" (MIDI senders) or "All"
+    kSndList,                                       // 2.6.1: Sound Source picker lists "All Plugins" or hides MIDI senders
     kNumParams
 };
 enum ClipMode : int { cmLive = 0, cmRecord, cmPlay };
@@ -260,6 +261,7 @@ public:
         addParam(mpc::boolParam("seq_lock", "Seq Lock", false));
         addParam(mpc::boolParam("snd_lock", "Sound Lock", false));
         addParam(mpc::choiceParam("seq_list", "Seq List", {"Sequencers", "All Plugins"}, 0));
+        addParam(mpc::choiceParam("snd_list", "Sound List", {"All Plugins", "Hide Sequencers"}, 0));   // 2.6.1
 
         own_ = mpc::pluginFolder();
         plugins_ = scanPlugins(own_);
@@ -452,6 +454,7 @@ public:
             return;
         }
         if (index == kSeqList) { slots_[0].choicesDirty.store(true, std::memory_order_release); return; }
+        if (index == kSndList) { slots_[1].choicesDirty.store(true, std::memory_order_release); return; }
         if (index >= kLockBase && index < kLockBase + kSlots) return;
         if (index >= kQlBase && index < kClipMode)
         {
@@ -892,11 +895,12 @@ private:
 
     // Picker value (0..1) <-> 1-based index into plugins_ (0 = None). With "Favorites Only" on, the picker spreads
     // over None + the slot's choice list (its favorites and whatever is loaded, A-Z) instead of every plugin.
-    // 0: every plugin; 1: Favorites Only; 2: the Sequencer's "Sequencers" list (once the drives' plugins are checked)
+    // 0: every plugin; 1: Favorites Only; 2: the Sequencer's "Sequencers" list; 3: the Sound Source without MIDI senders
     int listMode(int s) const
     {
         if (getBool(kFavOnlyBase + s)) return 1;
         if (s == 0 && getNormalised(kSeqList) < 0.5f && midiChecked_.load(std::memory_order_acquire)) return 2;
+        if (s == 1 && getNormalised(kSndList) >= 0.5f && midiChecked_.load(std::memory_order_acquire)) return 3;
         return 0;
     }
     bool listed(int s) const { return listMode(s) != 0 && slots_[s].choiceCount.load(std::memory_order_acquire) > 0; }
@@ -934,7 +938,7 @@ private:
         if (mode == 1) { std::lock_guard<std::mutex> lk(favMutex_); f = favorites_; }
         int n = 0;
         for (int i = 1; i <= (int)plugins_.size() && n < kMaxChoices && mode != 0; ++i)
-            if (i == include || (mode == 1 ? f.find(s, plugins_[(size_t)i - 1].folder) : sendsMidi_[i].load(std::memory_order_relaxed) == 2))
+            if (i == include || (mode == 1 ? f.find(s, plugins_[(size_t)i - 1].folder) : (sendsMidi_[i].load(std::memory_order_relaxed) == 2) == (mode == 2)))
                 slots_[s].choices[n++].store(i, std::memory_order_relaxed);
         slots_[s].choiceCount.store(n, std::memory_order_release);
     }
@@ -991,7 +995,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2600;
+        info.version      = 2601;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;

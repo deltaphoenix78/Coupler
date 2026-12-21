@@ -11,7 +11,7 @@ on. Instrument only: it does not run on the MPC Sample.
 
 1. Copy `deltaphoenix78 - VST - Coupler` into a `VST2 Plugins` folder on any drive, and restart the MPC.
 2. Add **Coupler** to a track. On **RACK** (F1) turn **Sequencer** and **Sound Source** to pick plugins. The lists
-   hold every instrument in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads `None (N) v2.6.0`:
+   hold every instrument in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads `None (N) v2.6.1`:
    N plugins found, and the version that is running.
 3. Press play. The sequencer's notes go to the sound source, whether the sequencer sends them as VST MIDI or on its own
    ALSA MIDI port (STROBE, Euclid, Acid, Sixteen04...).
@@ -60,6 +60,8 @@ ports and leave it on only for Coupler Seq Out.
   only sound (Sunflower) isn't. Each plugin is checked once, when Coupler is added, and remembered in
   `Coupler plugin check.txt` beside the favorites (a new or updated plugin is checked the next time Coupler loads).
   2.5.0-2.5.3 checked in the background and changed the list while a sequencer played, which silenced it on the MPC.
+- **Sound List**: **All Plugins** (default), or **Hide Sequencers**: the Sound Source picker leaves out the plugins
+  that can send MIDI (by the same check, so synths with their own MIDI out, such as Acid and Daemon, are hidden too).
 - **Seq Favorites Only / Sound Favorites Only**: that slot's picker steps through None and its favorites only
   (a plugin already loaded stays in the list, so projects still open as saved).
 - **Send Seq to MPC**: also send the sequencer's notes out of Coupler Seq Out in Live mode.

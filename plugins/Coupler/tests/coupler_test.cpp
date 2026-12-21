@@ -53,7 +53,7 @@ struct Rack
         fx->dispatcher(fx, effSetSampleRate, 0, 0, nullptr, 44100.0f);
         fx->dispatcher(fx, effSetBlockSize, 0, 128, nullptr, 0.0f);
         fx->dispatcher(fx, effOpen, 0, 0, nullptr, 0.0f);
-        fx->setParameter(fx, fx->numParams - 1, 1.0f);   // Seq List: All Plugins (the tests pick Pulse Seq; one test checks the list)
+        fx->setParameter(fx, fx->numParams - 2, 1.0f);   // Seq List (second to last): All Plugins (the tests pick Pulse Seq; one test checks the list)
         fx->dispatcher(fx, effMainsChanged, 0, 1, nullptr, 0.0f);
         fx->dispatcher(fx, effStartProcess, 0, 0, nullptr, 0.0f);
         numParams = fx->numParams;
@@ -134,7 +134,7 @@ constexpr int kQl = kProxy + 2048 + 2;   // Q-Link parameters: 128 per slot, 16 
 constexpr int kClip = kQl + 256;         // Clip Mode: Live 0, Record 0.5, Play 1
 constexpr int kSeqFavOnly = kClip + 1, kSndFavOnly = kClip + 2, kSendSeq = kClip + 3, kSeqOutStatus = kClip + 4;
 constexpr bool kSeqFilterTest = true;    // 2.6: the Sequencers list is back (decided once at insert)
-constexpr int kSeqLock = kClip + 5 + 1536, kSndLock = kSeqLock + 1, kSeqList = kSeqLock + 2;   // 2.5
+constexpr int kSeqLock = kClip + 5 + 1536, kSndLock = kSeqLock + 1, kSeqList = kSeqLock + 2, kSndList = kSeqLock + 3;   // 2.5, 2.6.1
 
 // "Q-Link <q>" of the Screen Mode map entry for Tab/SubTab in a Q-Links.json text, or -1.
 static int qlinkOf(const std::string& text, int tab, int sub, int q)
@@ -207,7 +207,7 @@ int main(int argc, char** argv)
     bool hasPortSeq = false;
     {
         Rack rack(lib);
-        CHECK(rack.numParams == 12 + 2048 + 2 + 256 + 1 + 4 + 1536 + 3, "parameter count %d", rack.numParams);
+        CHECK(rack.numParams == 12 + 2048 + 2 + 256 + 1 + 4 + 1536 + 4, "parameter count %d", rack.numParams);
         // 2.5: the Sequencer picker lists only plugins that can send MIDI by default; the tests below use them all
         {
             rack.fx->setParameter(rack.fx, kSeqList, 0.0f);   // Sequencers (the default)
@@ -226,6 +226,20 @@ int main(int argc, char** argv)
             CHECK(!kSeqFilterTest || !synths && txt.find("Port Seq") != std::string::npos && rack.display(kSeqList) == "Sequencers",
                   "Seq List 'Sequencers' lists the plugins that open an ALSA MIDI port, not the synths");
             CHECK(rack.display(kSndPlugin).rfind("None", 0) == 0, "(the Sound Source list is not filtered)");
+            rack.fx->setParameter(rack.fx, kSndList, 1.0f);   // Hide Sequencers
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            std::string snd;
+            for (int k = 0; k <= 64; ++k)
+            {
+                rack.fx->setParameter(rack.fx, kSndPlugin, k / 64.0f);
+                const std::string d = rack.display(kSndPlugin);
+                if (snd.find(d + " | ") == std::string::npos) snd += d + " | ";
+            }
+            std::printf("INFO  Sound Source menu (Hide Sequencers): %s\n", snd.c_str());
+            CHECK(snd.find("Port Seq") == std::string::npos && snd.find("Simple Synth") != std::string::npos,
+                  "Sound List 'Hide Sequencers' leaves out the plugins that send MIDI");
+            rack.fx->setParameter(rack.fx, kSndPlugin, 0.0f);
+            rack.fx->setParameter(rack.fx, kSndList, 0.0f);
             rack.fx->setParameter(rack.fx, kSeqPlugin, 0.0f);
             rack.fx->setParameter(rack.fx, kSeqList, 1.0f);
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
