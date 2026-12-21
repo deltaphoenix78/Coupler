@@ -54,7 +54,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.5.5";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.5.6";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -383,6 +383,17 @@ public:
         }
         slots_[0].curCount = slots_[1].curCount = 0;
         runSlot(0, padsToSound ? nullptr : track, padsToSound ? 0 : numTrack, nullptr, 0, outL, outR, n, clip != cmPlay);
+        // 2.5.6: Seq Mute also pauses the sequencer's notes (most sequencers make no sound, so muting only their audio
+        // did nothing). Note-offs still pass, and the sound source lets go of what it holds, so nothing hangs.
+        const bool seqMuted = getBool(slotParam(0, spMute));
+        if (seqMuted != lastSeqMuted_) { if (seqMuted) slots_[1].notesOffPending = true; lastSeqMuted_ = seqMuted; }
+        if (seqMuted)
+        {
+            int keep = 0;
+            for (int i = 0; i < slots_[0].curCount; ++i)
+                if (!slots_[0].curOut[i].isNoteOn()) slots_[0].curOut[keep++] = slots_[0].curOut[i];
+            slots_[0].curCount = keep;
+        }
         if (clip == cmRecord || (clip == cmLive && getBool(kSendSeq)))   // out of "Coupler Seq Out", for a track to record
             for (int i = 0; i < slots_[0].curCount; ++i) alsa_.send(slots_[0].curOut[i]);
         runSlot(1, padsToSound ? track : nullptr, padsToSound ? numTrack : 0,
@@ -969,7 +980,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2505;
+        info.version      = 2506;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1977,6 +1988,7 @@ private:
     std::atomic<float> sr_{44100.0f};
     std::atomic<int> block_{512};
     float masterGain_ = -1.0f;
+    bool lastSeqMuted_ = false;
     bool lastPadsToSound_ = false;
     int lastClipMode_ = 0;
     int lastListeners_ = -2;   // worker thread

@@ -11,7 +11,7 @@ on. Instrument only: it does not run on the MPC Sample.
 
 1. Copy `deltaphoenix78 - VST - Coupler` into a `VST2 Plugins` folder on any drive, and restart the MPC.
 2. Add **Coupler** to a track. On **RACK** (F1) turn **Sequencer** and **Sound Source** to pick plugins. The lists
-   hold every instrument in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads `None (N) v2.5.5`:
+   hold every instrument in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads `None (N) v2.5.6`:
    N plugins found, and the version that is running.
 3. Press play. The sequencer's notes go to the sound source, whether the sequencer sends them as VST MIDI or on its own
    ALSA MIDI port (STROBE, Euclid, Acid, Sixteen04...).
@@ -21,7 +21,8 @@ on. Instrument only: it does not run on the MPC Sample.
 6. **Seq Preset / Sound Preset** (RACK) step through the loaded plugin's own presets by name: its VST programs if it
    has them, otherwise the `.xpl` files in its `Presets/` folder (the MPC's preset bar at the top only lists
    Coupler's presets, which save the whole pairing). Presets a player saved on the MPC for that plugin are not listed.
-7. **Seq Level / Sound Level** and **Mute** set each plugin's volume (some sequencers make their own sound).
+7. **Seq Level / Sound Level** and **Mute** set each plugin's own volume (only a few sequencers make sound). **Seq Mute**
+   also pauses the sequencer: its notes stop reaching the sound source (and Coupler Seq Out) until you turn it off.
 
 ## Recording the sequencer as a clip (Clip Mode, Coupler Seq Out)
 

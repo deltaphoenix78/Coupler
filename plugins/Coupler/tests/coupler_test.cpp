@@ -271,6 +271,17 @@ int main(int argc, char** argv)
             CHECK(moved && rack.display(kSeqPlugin) == "Pulse Seq" && rack.render(1.0) > 0.01, "Seq Lock keeps the sequencer loaded and the picker on it");
             rack.fx->setParameter(rack.fx, kSeqLock, 0.0f);
         }
+        // 2c. Seq Mute pauses the sequencer's notes (2.5.6)
+        {
+            rack.fx->setParameter(rack.fx, 3, 1.0f);   // Seq Mute
+            rack.render(1.0);
+            const double muted = rack.render(1.5);
+            rack.fx->setParameter(rack.fx, 3, 0.0f);
+            rack.render(0.5);
+            const double back = rack.render(1.5);
+            std::printf("INFO  Seq Mute: %.5f, unmuted %.4f\n", muted, back);
+            CHECK(muted < 0.001 && back > 0.01, "Seq Mute stops the sequencer playing the sound source, and unmuting brings it back");
+        }
 
         // 3. proxies follow the synth
         rack.refreshNames();
