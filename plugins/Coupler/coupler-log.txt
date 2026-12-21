@@ -28,3 +28,13 @@
      0.00 plugins: 0 found, 0 can send MIDI (0 checked now, the rest remembered)
      0.00 instance 0x7efe1d21e010 started
      0.00 Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source
+
+==== Coupler 2.6.2 ====
+     0.00 plugins: 0 found, 0 can send MIDI (0 checked now, the rest remembered)
+     0.00 instance 0x7f18c0445010 started
+     0.00 Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source
+
+==== Coupler 2.6.2 ====
+     0.00 plugins: 0 found, 0 can send MIDI (0 checked now, the rest remembered)
+     0.00 instance 0x7f5cbb322010 started
+     0.00 Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source

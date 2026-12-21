@@ -277,6 +277,23 @@ int main(int argc, char** argv)
         std::printf("INFO  output RMS sequencer -> sound source: %.4f\n", rms);
         CHECK(rms > 0.01, "the sound source plays the sequencer's notes");
 
+        // 2a. 2.6.2: a slow drag on a stepped control of a plugin that keeps asking for display updates (Pulse Seq's
+        // Root, like Sixteen04's sliders) moves it: each step goes from the control's current value, as on the MPC
+        {
+            const int root = kProxy + 1;
+            rack.fx->setParameter(rack.fx, root, 0.2f);
+            rack.render(0.5);
+            const std::string start = rack.display(root);
+            for (int i = 0; i < 60; ++i)
+            {
+                rack.fx->setParameter(rack.fx, root, rack.fx->getParameter(rack.fx, root) + 0.004f);
+                rack.render(0.02);
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            }
+            rack.render(1.0);
+            std::printf("INFO  slow drag on Root: %s -> %s (value %.3f)\n", start.c_str(), rack.display(root).c_str(), rack.fx->getParameter(rack.fx, root));
+            CHECK(rack.fx->getParameter(rack.fx, root) > 0.35f, "a slow drag on a stepped control moves it while the plugin keeps refreshing its display");
+        }
         // 2b. Seq Lock: the picker springs back and nothing else loads
         {
             rack.fx->setParameter(rack.fx, kSeqLock, 1.0f);

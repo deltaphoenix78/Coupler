@@ -11,7 +11,7 @@ on. Instrument only: it does not run on the MPC Sample.
 
 1. Copy `deltaphoenix78 - VST - Coupler` into a `VST2 Plugins` folder on any drive, and restart the MPC.
 2. Add **Coupler** to a track. On **RACK** (F1) turn **Sequencer** and **Sound Source** to pick plugins. The lists
-   hold every instrument in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads `None (N) v2.6.1`:
+   hold every instrument in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads `None (N) v2.6.2`:
    N plugins found, and the version that is running.
 3. Press play. The sequencer's notes go to the sound source, whether the sequencer sends them as VST MIDI or on its own
    ALSA MIDI port (STROBE, Euclid, Acid, Sixteen04...).
@@ -109,7 +109,8 @@ restart.
   project save/restore of both plugins and their state; a plugin's own preset pages and buttons on its panel (the
   plugin's value changes are passed on to the MPC so they update).
 - Known limits (2.5): tapping a control inside Coupler doesn't always move the MPC's Q-Link outline to it (use the
-  Q-Link bank button); one set of outline boxes per page; pages 9–16 (F5/F6) follow the first favorite's Q-Link map; a new favorite's panel appears after an MPC restart;
+  Q-Link bank button); one set of outline boxes per page (from 2.6.2 the favorite last loaded in the slot gets its own, after the next
+  MPC restart; others on that page use them); pages 9–16 (F5/F6) follow the first favorite's Q-Link map; a new favorite's panel appears after an MPC restart;
 - A panel's choice lists show the plugin's live value text; a panel that relied on its own fixed replacement lists
   for discrete steps turns smoothly instead of in steps on the data wheel (the plugin still snaps to its choices).
 - The MPC's own preset browser lists Coupler presets, not the hosted plugins'.

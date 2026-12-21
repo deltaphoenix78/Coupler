@@ -55,7 +55,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.6.1";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.6.2";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -476,6 +476,7 @@ public:
         else if (int s = 0, k = 0; proxyAt(index, s, k))
         {
             slots_[s].proxyDirty[k / 32].fetch_or(1u << (k % 32), std::memory_order_acq_rel);
+            slots_[s].touchedAt[k].store((uint32_t)nowMs() | 1u, std::memory_order_relaxed);   // the player moved it
             mirrorQl(s, k);
         }
         else if (index >= kSlotBase && index < kPadsToSound)
@@ -717,6 +718,7 @@ public:
                 {
                     const int k = h->toProxy[(size_t)index];
                     const int pi = proxyParam(h->slot, k);
+                    if (touchedRecently(h->slot, k, (uint32_t)nowMs())) return 0;   // the player is moving it (2.6.2)
                     tlQuiet_ = true;
                     setNormalised(pi, opt);
                     tlQuiet_ = false;
@@ -768,6 +770,7 @@ private:
         std::vector<xpl::Entry> presetFiles;     // the loaded plugin's .xpl presets, if it has no programs (uiMutex_)
         int presetFileIndex = 0;                 // the .xpl last loaded (uiMutex_)
         std::atomic<uint32_t> proxyDirty[kProxyTotal / 32] = {};
+        std::atomic<uint32_t> touchedAt[kProxyTotal] = {};   // 2.6.2: when the player last moved each proxy (ms, 0 never)
         std::atomic<bool> proxySyncing{false};
         std::atomic<bool> namesDirty{false};     // the hosted plugin said its names/texts changed (updateDisplay)
         long long namesReadAt = 0;               // worker: last refreshProxies for namesDirty
@@ -796,6 +799,11 @@ private:
     static long long nowMs()
     {
         return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    bool touchedRecently(int s, int k, uint32_t now) const
+    {
+        const uint32_t t = slots_[s].touchedAt[k].load(std::memory_order_relaxed);
+        return t != 0 && now - t < 600u;
     }
     void markAutomate(int i) { automatePending_[i / 32].fetch_or(1u << (i % 32), std::memory_order_acq_rel); }
 
@@ -995,7 +1003,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2601;
+        info.version      = 2602;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1118,7 +1126,10 @@ private:
     // Copy the hosted plugin's names and values into the slot's proxies (not the audio thread).
     // Called with loaderMutex_ held (the only place `ui` changes), so the plugin can be asked without uiMutex_:
     // holding it for 1024 calls stalled the MPC's screen, which asks for texts under it (choppy picker, 2.1).
-    void refreshProxies(int s)
+    // fresh = false (2.6.2): the same plugin, re-read because it said its display changed (Sixteen04, πClideaN do
+    // that all the time). Then a control the player is moving keeps the player's value: overwriting it, and dropping
+    // the move not yet passed on, made Sixteen04's sliders spring back and look stuck.
+    void refreshProxies(int s, bool fresh = true)
     {
         Slot& sl = slots_[s];
         Hosted* h;
@@ -1138,9 +1149,12 @@ private:
             values[(size_t)k] = h->fx->getParameter(h->fx, t);
         }
         { std::lock_guard<std::mutex> lk(uiMutex_); sl.proxyName.swap(names); }
+        const uint32_t now = (uint32_t)nowMs();
         for (int k = 0; k < proxyTotal(s); ++k)
         {
             const int pi = proxyParam(s, k);
+            if (!fresh && (touchedRecently(s, k, now) || (sl.proxyDirty[k / 32].load(std::memory_order_acquire) & (1u << (k % 32)))))
+                continue;   // being moved: the player's value wins
             if (std::fabs(getNormalised(pi) - values[(size_t)k]) > 1e-6f)
             {
                 tlQuiet_ = true;
@@ -1149,7 +1163,7 @@ private:
                 markAutomate(pi);
             }
         }
-        for (auto& w : sl.proxyDirty) w.store(0, std::memory_order_release);   // the values just came from the plugin
+        if (fresh) for (auto& w : sl.proxyDirty) w.store(0, std::memory_order_release);   // the values just came from the plugin
         sl.proxySyncing.store(false, std::memory_order_release);
         syncQl(s);
     }
@@ -1412,6 +1426,46 @@ private:
             lanes::clog("  %s %s", sendsMidi_[i + 1].load() == 2 ? "MIDI " : "sound", plugins_[i].name.c_str());
     }
 
+    // 2.6.2: the favorite whose outline each slot's pages use, kept in "Coupler outline.txt" beside the favorites
+    // ("seq <folder>" / "snd <folder>"): the one last loaded in that slot.
+    std::string outlinePath() const
+    {
+        const size_t slash = own_.rfind('/');
+        return (slash == std::string::npos ? own_ : own_.substr(0, slash)) + "/Coupler outline.txt";
+    }
+    std::string outlineFolder(int s) const
+    {
+        std::string text;
+        if (own_.empty() || !skin::readText(outlinePath(), text)) return std::string();
+        const std::string key = std::string(kSlotId[s]) + " ";
+        size_t pos = 0;
+        while (pos < text.size())
+        {
+            size_t eol = text.find('\n', pos);
+            if (eol == std::string::npos) eol = text.size();
+            if (text.compare(pos, key.size(), key) == 0) return text.substr(pos + key.size(), eol - pos - key.size());
+            pos = eol + 1;
+        }
+        return std::string();
+    }
+    // A favorite was loaded in slot s: from the next MPC restart its pages show its own outline (worker thread).
+    void preferOutline(int s, const std::string& folder)
+    {
+        if (own_.empty() || folder.empty() || outlineFolder(s) == folder) return;
+        Favorites fav;
+        { std::lock_guard<std::mutex> lk(favMutex_); fav = favorites_; }
+        if (!fav.find(s, folder)) return;
+        std::string text = "# Coupler: the favorite whose Q-Link outline each slot's pages use (the one last loaded).\n";
+        for (int t = 0; t < kSlots; ++t)
+        {
+            const std::string f = t == s ? folder : outlineFolder(t);
+            if (!f.empty()) text += std::string(kSlotId[t]) + " " + f + "\n";
+        }
+        writeAtomically(outlinePath(), text);
+        lanes::clog("slot %s: outline from %s after the next MPC restart", kSlotId[s], folder.c_str());
+        writeSkin();
+    }
+
     std::string favoritesPath() const
     {
         const size_t slash = own_.find_last_of('/');
@@ -1571,6 +1625,7 @@ private:
 
         Favorites fav;
         { std::lock_guard<std::mutex> lk(favMutex_); fav = favorites_; }
+        const Favorites& favList = fav;   // (a later "fav" is the page maps)
 
         // sources: every favorite of both slots (index = s * kMaxFavorites + p - 1)
         std::vector<skin::Source> sources;
@@ -1673,7 +1728,17 @@ private:
             bool pageHasFav[kMaxPages] = {};
             for (int k = 0; k < kMaxPages; ++k) pageDir[k] = "Column";
             sl.pageBounds.assign((size_t)kMaxAllPages, nullptr);
-            for (int p = 1; p <= kMaxFavorites; ++p)
+            // 2.6.2: the favorite last loaded in this slot goes first, so its own outline and bank order are the
+            // ones a page shows (after the next MPC restart); the others follow in their places
+            std::vector<int> favOrder;
+            {
+                const std::string pref = outlineFolder(s);
+                for (int p = 1; p <= kMaxFavorites; ++p)
+                    if (!pref.empty() && favList.at[s][p] == pref) favOrder.push_back(p);
+                for (int p = 1; p <= kMaxFavorites; ++p)
+                    if (favOrder.empty() || favOrder[0] != p) favOrder.push_back(p);
+            }
+            for (int p : favOrder)
             {
                 const size_t i = (size_t)(s * kMaxFavorites + p - 1);
                 if (!sl.stepOf[i]) continue;
@@ -1782,7 +1847,7 @@ private:
             {
                 Overflow& o = over[(size_t)(k - kMaxPages)];
                 for (int& x : o.target) x = -1;
-                for (int p = 1; p <= kMaxFavorites; ++p)
+                for (int p : favOrder)
                 {
                     const size_t i = (size_t)(s * kMaxFavorites + p - 1);
                     if (!sl.stepOf[i] || k >= (int)m.pageCount(i)) continue;
@@ -1995,7 +2060,7 @@ private:
                     sl.namesDirty.store(false, std::memory_order_release);
                     sl.namesReadAt = nowMs();
                     std::lock_guard<std::mutex> loadLock(loaderMutex_);
-                    refreshProxies(s);
+                    refreshProxies(s, false);
                     any = true;
                     continue;
                 }
@@ -2030,7 +2095,8 @@ private:
                     alsa_.setSlot(s, h ? plugins_[(size_t)want - 1].name : std::string());
                 }
                 if (changed) scanPresets(s);
-                refreshProxies(s);
+                refreshProxies(s, changed);
+                if (changed && want > 0) preferOutline(s, plugins_[(size_t)want - 1].folder);
                 syncPreset(s);
                 if (changed) syncPanel(s);
                 any = true;

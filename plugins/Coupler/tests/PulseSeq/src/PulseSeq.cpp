@@ -32,8 +32,10 @@ public:
             }
             pos_ += 1.0;
         }
+        if (++blocks_ % 8 == 0) requestDisplayUpdate();   // like Sixteen04 and πClideaN: the display changes all the time
     }
 private:
+    unsigned blocks_ = 0;
     static mpc::PluginInfo makeInfo()
     {
         mpc::PluginInfo i;
