@@ -55,7 +55,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.6.2";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.6.3";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -461,10 +461,13 @@ public:
             // a Q-Link (or a control bound to one) moved: pass it to the proxy it stands for
             const int s = (index - kQlBase) / kQlPerSlot, r = (index - kQlBase) % kQlPerSlot;
             const int t = qlTarget(s, r / 16, r % 16);
+            noteMove(index, t, getNormalised(index));
             if (t >= 0)
             {
                 const int pi = proxyParam(s, t);
+                tlFromQl_ = true;
                 setNormalised(pi, getNormalised(index));   // not quiet: forwarded like a touch on the proxy
+                tlFromQl_ = false;
                 markAutomate(pi);
             }
         }
@@ -477,6 +480,7 @@ public:
         {
             slots_[s].proxyDirty[k / 32].fetch_or(1u << (k % 32), std::memory_order_acq_rel);
             slots_[s].touchedAt[k].store((uint32_t)nowMs() | 1u, std::memory_order_relaxed);   // the player moved it
+            if (!tlFromQl_) noteMove(index, k, getNormalised(index));
             mirrorQl(s, k);
         }
         else if (index >= kSlotBase && index < kPadsToSound)
@@ -795,6 +799,83 @@ private:
 
     static constexpr int kAutomateWords = (kNumParams + 31) / 32;
     static thread_local bool tlQuiet_;
+    static thread_local bool tlFromQl_;   // a Q-Link parameter is passing its move on to a proxy
+
+    // 2.6.3 diagnostics: Q-Link and control moves, written to coupler-log.txt by the worker (lock-free here)
+    struct MoveEv { int index; int target; float value; uint32_t at; };
+    static constexpr int kMoveRing = 1024;
+    MoveEv moveRing_[kMoveRing] = {};
+    std::atomic<uint32_t> moveHead_{0};
+    uint32_t moveTail_ = 0;   // worker
+    struct MoveRun { int target; float first, last; int count; long long firstAt, lastAt; };
+    std::map<int, MoveRun> moveRuns_;   // worker: per Coupler parameter, moves not logged yet
+    void noteMove(int index, int target, float v)
+    {
+        if (restoring_.load(std::memory_order_relaxed) || nowMs() - bornAt_ < 3000) return;
+        const uint32_t i = moveHead_.load(std::memory_order_relaxed);
+        moveRing_[i % kMoveRing] = MoveEv{index, target, v, (uint32_t)nowMs()};
+        moveHead_.store(i + 1, std::memory_order_release);
+    }
+    // worker: gather moves, and log each control once it has rested 400 ms (first and last value, and what the
+    // hosted plugin holds now: a control that "won't move" shows the plugin keeping its old value)
+    void logMoves()
+    {
+        const uint32_t head = moveHead_.load(std::memory_order_acquire);
+        if (head - moveTail_ > (uint32_t)kMoveRing) moveTail_ = head - kMoveRing;
+        for (; moveTail_ != head; ++moveTail_)
+        {
+            const MoveEv& e = moveRing_[moveTail_ % kMoveRing];
+            auto it = moveRuns_.find(e.index);
+            if (it == moveRuns_.end()) moveRuns_[e.index] = MoveRun{e.target, e.value, e.value, 1, (long long)e.at, (long long)e.at};
+            else { it->second.last = e.value; it->second.target = e.target; ++it->second.count; it->second.lastAt = e.at; }
+        }
+        const long long now = (long long)(uint32_t)nowMs();
+        int ready = 0;
+        for (const auto& kv : moveRuns_) if (!(now - kv.second.lastAt < 400 && now >= kv.second.lastAt)) ++ready;
+        if (ready > 32)   // a preset or a project setting many values at once: one line, not hundreds
+        {
+            lanes::clog("move: %d values set at once (a preset or project load)", ready);
+            for (auto it = moveRuns_.begin(); it != moveRuns_.end();)
+                if (!(now - it->second.lastAt < 400 && now >= it->second.lastAt)) it = moveRuns_.erase(it); else ++it;
+            return;
+        }
+        for (auto it = moveRuns_.begin(); it != moveRuns_.end();)
+        {
+            const MoveRun& r = it->second;
+            if (now - r.lastAt < 400 && now >= r.lastAt) { ++it; continue; }
+            const int index = it->first;
+            const bool ql = index >= kQlBase && index < kClipMode;
+            int s = 0, k = r.target;
+            if (ql) s = (index - kQlBase) / kQlPerSlot;
+            else { int ss = 0, kk = 0; if (proxyAt(index, ss, kk)) { s = ss; k = kk; } }
+            std::string name = "-";
+            float held = -1.0f;
+            {
+                std::lock_guard<std::mutex> lk(uiMutex_);
+                Hosted* h = slots_[s].ui;
+                const int t = h && k >= 0 && k < (int)h->toParam.size() ? h->toParam[(size_t)k] : -1;
+                if (t >= 0)
+                {
+                    char buf[256] = {0};
+                    h->fx->dispatcher(h->fx, effGetParamName, t, 0, buf, 0.0f);
+                    buf[63] = 0;
+                    name = std::to_string(t) + " '" + buf + "'";
+                    held = h->fx->getParameter(h->fx, t);
+                }
+            }
+            const int panel = panelOf(getNormalised(slotParam(s, spPanel)));
+            if (ql)
+            {
+                const int r16 = (index - kQlBase) % kQlPerSlot;
+                lanes::clog("move: %s page %d Q-Link param %d (QL %d) -> plugin param %s: %.3f -> %.3f (%d steps), plugin holds %.3f, panel %d",
+                            kSlotId[s], r16 / 16 + 1, index, r16 % 16 + 1, name.c_str(), r.first, r.last, r.count, held, panel);
+            }
+            else
+                lanes::clog("move: %s control (proxy %d) -> plugin param %s: %.3f -> %.3f (%d steps), plugin holds %.3f, panel %d",
+                            kSlotId[s], k, name.c_str(), r.first, r.last, r.count, held, panel);
+            it = moveRuns_.erase(it);
+        }
+    }
 
     static long long nowMs()
     {
@@ -1003,7 +1084,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2602;
+        info.version      = 2603;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -2015,6 +2096,7 @@ private:
         while (running_.load())
         {
             bool any = false;
+            logMoves();
             if (nowMs() - statAt_ >= 10000)   // what reached where, every 10 s while anything moves (the log)
             {
                 statAt_ = nowMs();
@@ -2140,6 +2222,7 @@ private:
 
 thread_local Hosted* Coupler::constructing_ = nullptr;
 thread_local bool Coupler::tlQuiet_ = false;
+thread_local bool Coupler::tlFromQl_ = false;
 
 VstIntPtr Coupler::hostCallback(AEffect* effect, VstInt32 opcode, VstInt32 index, VstIntPtr value, void* ptr, float opt)
 {
