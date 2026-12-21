@@ -71,10 +71,10 @@ plugin's whole interface (up to 8 pages) sits on one key:
 - its **own touch panel** if it is one of that slot's favorites, or
 - **16 knobs per page** that follow its parameters (names and values come from the plugin) otherwise.
 
-**Q-Links** (2.5) follow the last control you moved on screen: move any knob or fader on a page and the Q-Links take
-over its group of four (the groups of that plugin's own Q-Link map on a favorite's panel; columns of four on the knob
-pages). Coupler draws no Q-Link outline there: the MPC's outline never followed taps inside a host. A tap without
-moving the control selects nothing. Every Q-Link bank turns that same group, so a touch that makes the MPC switch banks changes nothing.
+**Q-Links** follow the page: on a favorite's own panel they turn the controls that plugin's own Q-Link map puts on
+that page, and the MPC draws its outline around them; on the knob pages they turn the 16 knobs. (2.5.0-2.5.2 tried
+Q-Links that follow the last control moved, without the outline; that worked worse on the MPC and was taken back in
+2.5.3.)
 
 A favorite with **more than 8 pages** continues on **F5** (Sequencer, pages 9–16) and **F6** (Sound Source), as far as
 the MPC's limit of 32 pages per screen allows. Their Q-Links follow the first favorite that has that page.
@@ -101,8 +101,8 @@ restart.
 - Works: any MPC SDK or open-mpc instrument as sequencer or sound source; VST MIDI out and ALSA-port sequencers;
   project save/restore of both plugins and their state; a plugin's own preset pages and buttons on its panel (the
   plugin's value changes are passed on to the MPC so they update).
-- Known limits (2.5): no Q-Link outline on pages 1–8 (the Q-Links follow the last control moved instead); pages 9–16
-  (F5/F6) keep the first favorite's own Q-Link map and outline; a new favorite's panel appears after an MPC restart;
+- Known limits (2.5): tapping a control inside Coupler doesn't always move the MPC's Q-Link outline to it (use the
+  Q-Link bank button); one set of outline boxes per page; pages 9–16 (F5/F6) follow the first favorite's Q-Link map; a new favorite's panel appears after an MPC restart;
   the Sequencer list is a best guess (see Seq List).
 - A panel's choice lists show the plugin's live value text; a panel that relied on its own fixed replacement lists
   for discrete steps turns smoothly instead of in steps on the data wheel (the plugin still snaps to its choices).
