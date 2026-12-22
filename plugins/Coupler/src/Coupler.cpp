@@ -56,7 +56,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.7.0";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.7.1";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -67,7 +67,7 @@ inline int proxyTotal(int s) { return s == 0 ? kProxies + kSeqExtra : kProxies; 
 constexpr int kMaxEvents     = 512;     // MIDI events per slot per block
 constexpr int kChunkFrames   = 1024;    // hosted plugins never see bigger blocks than this
 constexpr int kMaxChannels   = 32;      // hosted outputs we give buffers to (we mix the first 2; Sixteen04 has 24)
-constexpr int kMaxFavorites  = 12;      // per slot (8 until 2.2.2; the 800 MB artwork budget still caps them)
+constexpr int kMaxFavorites  = 12;      // per slot (8 until 2.2.2; the 1200 MB artwork budget still caps them)
 constexpr int kMaxChoices    = lanes::kMaxPlugins + 1;   // a picker's short list (favorites, or MIDI senders) + the loaded plugin
 constexpr int kPanelSteps    = kMaxFavorites + 1;   // Panel parameter: 0 = generic knobs, 1..12 = favorite position
 constexpr int kGenericPages  = 8;       // 16 knobs each
@@ -76,7 +76,7 @@ constexpr int kMaxAllPages   = 16;      // 2.4.1: a favorite's pages 9-16 go on 
 constexpr int kMaxTabs       = 32;      // the MPC's limit for one skin
 constexpr int kPickerDetents = 32;      // a picker knob has at least about this many detents (short lists get several per choice)
 constexpr int kPickerSettleMs = 2000;     // load a plugin only once the picker has rested this long (turning stays smooth)
-constexpr double kArtBudgetMB = 800.0;
+constexpr double kArtBudgetMB = 1200.0;   // 400 until 2.5.2, 800 until 2.7.1 (his choice)
 
 // ----- parameter layout (never reorder once projects exist) -------------------
 enum SlotParam : int { spPlugin = 0, spLevel, spMute, spFavorite, spPanel, kParamsPerSlot };
@@ -1141,7 +1141,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2700;
+        info.version      = 2701;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -2155,7 +2155,13 @@ private:
                     for (int q = 1; q <= kMaxFavorites; ++q)
                         if (!fav.at[t][q].empty() && counted.insert(fav.at[t][q]).second) mb += artFor(fav.at[t][q]);
                 if (!p) note = "Full (12 favorites)";
-                else if (mb > kArtBudgetMB) note = "Too much artwork";
+                else if (mb > kArtBudgetMB)
+                {
+                    char t[48];
+                    std::snprintf(t, sizeof t, "Too much art (%.0f/%.0f MB)", mb, kArtBudgetMB);
+                    note = t;
+                    lanes::clog("favorite %s refused: artwork %.0f MB with it, limit %.0f MB", folder.c_str(), mb, kArtBudgetMB);
+                }
                 else fav.at[s][p] = folder;
             }
         }

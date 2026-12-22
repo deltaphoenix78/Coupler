@@ -11,7 +11,7 @@ on. Instrument only: it does not run on the MPC Sample.
 
 1. Copy `deltaphoenix78 - VST - Coupler` into a `VST2 Plugins` folder on any drive, and restart the MPC.
 2. Add **Coupler** to a track. On **RACK** (F1) turn **Sequencer** and **Sound Source** to pick plugins. The lists
-   hold every instrument in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads `None (N) v2.7.0`:
+   hold every instrument in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads `None (N) v2.7.1`:
    N plugins found, and the version that is running.
 3. Press play. The sequencer's notes go to the sound source, whether the sequencer sends them as VST MIDI or on its own
    ALSA MIDI port (STROBE, Euclid, Acid, Sixteen04...).
@@ -121,9 +121,9 @@ Turn **Favorite** on with a plugin loaded to make it a favorite. The MPC reads a
 panel appears **after the next MPC restart**; **Seq Panel / Sound Panel** on RACK say where things stand ("Own panel",
 "Own panel after restart", "Knobs"...). Turn Favorite off to remove it.
 
-Limits: 12 favorites per slot, and all favorites' pictures together at most about 800 MB once decoded (400 MB until 2.5.2) (the MPC keeps
+Limits: 12 favorites per slot, and all favorites' pictures together at most about 1200 MB once decoded (400 MB until 2.5.2, 800 MB until 2.7.1; the refusal shows the total, e.g. "Too much art (1310/1200 MB)") (the MPC keeps
 every picture of a screen in memory, hidden or not; putting all 48 installed panels in one screen froze an MPC). A
-favorite that would go over says "Too much artwork". The favorites list is `Coupler favorites.txt` in the `VST2 Plugins` folder, beside Coupler's own folder, so it survives
+favorite that would go over says "Too much art" with the total. The favorites list is `Coupler favorites.txt` in the `VST2 Plugins` folder, beside Coupler's own folder, so it survives
 replacing the folder with an update.
 
 Coupler rewrites its own `Plugin Skins/TUI.json` and `Q-Links.json` from the favorites (the ones the build made are
