@@ -56,7 +56,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.7.2";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.7.3";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -439,6 +439,9 @@ public:
         // sound source plays and what Seq Out sends, so a recorded clip holds what you heard. "Seq + Pads": the pads'
         // notes for the sound source go through them too.
         const bool fxPads = padsToSound && getInt(kFxInput) == 1;
+        noteTransport(ctx.transport, n, ctx.sampleRate);
+        mpc::Transport fxTransport = ctx.transport;
+        if (fxTransport.playing && fxTransport.ppqValid && fxTransport.ppqPos < -1e-6) fxTransport.playing = fxTransport.recording = false;   // count-in
         {
             if (slots_[1].notesOffPending) midiFx_.reset();   // the sound source lets go of everything anyway
             int nIn = 0;
@@ -448,7 +451,7 @@ public:
                 const bool fromSeq = j >= b || (i < a && slots_[0].curOut[i].sampleOffset <= track[j].sampleOffset);
                 fxIn_[nIn++] = fromSeq ? slots_[0].curOut[i++] : track[j++];
             }
-            slots_[0].curCount = midiFx_.process(fxIn_, nIn, n, ctx.sampleRate, ctx.transport, fxSettings(), slots_[0].curOut, kMaxEvents);
+            slots_[0].curCount = midiFx_.process(fxIn_, nIn, n, ctx.sampleRate, fxTransport, fxSettings(), slots_[0].curOut, kMaxEvents);
         }
         // (not with the pads in the effects in Live: the pads' notes would come back to the track and round again)
         if (clip == cmRecord || (clip == cmLive && getBool(kSendSeq) && !fxPads))   // out of "Coupler Seq Out", for a track to record
@@ -752,9 +755,23 @@ public:
         switch (opcode)
         {
             case audioMasterGetTime:
+            {
                 // Hosted plugins follow the MPC's tempo and transport.
-                if (host_ && effect_) return host_(effect_, audioMasterGetTime, 0, value, nullptr, 0.0f);
-                return 0;
+                if (!host_ || !effect_) return 0;
+                const VstIntPtr r = host_(effect_, audioMasterGetTime, 0, value, nullptr, 0.0f);
+                VstTimeInfo* ti = reinterpret_cast<VstTimeInfo*>(r);
+                // 2.7.3: during the MPC's count-in (song position before the start, below zero) the sequencer is told
+                // the transport is still stopped, so it starts with the recording instead of 4 beats early
+                if (ti && countIn(*ti))
+                {
+                    static thread_local VstTimeInfo held;
+                    held = *ti;
+                    held.flags &= ~(kVstTransportPlaying | kVstTransportRecording);
+                    held.flags |= kVstTransportChanged;
+                    return reinterpret_cast<VstIntPtr>(&held);
+                }
+                return r;
+            }
             case audioMasterProcessEvents:
             {
                 if (!h || !ptr) return 0;
@@ -875,6 +892,47 @@ private:
     }
     // worker: gather moves, and log each control once it has rested 400 ms (first and last value, and what the
     // hosted plugin holds now: a control that "won't move" shows the plugin keeping its old value)
+    static bool countIn(const VstTimeInfo& ti)
+    {
+        return (ti.flags & kVstTransportPlaying) && (ti.flags & kVstPpqPosValid) && ti.ppqPos < -1e-6;
+    }
+
+    // 2.7.3 diagnostics: the MPC's transport for the first beats after Play (count-in), written by the worker
+    struct TransportEv { float sec; double ppq, bar; bool playing, recording; };
+    static constexpr int kTransportRing = 64;
+    TransportEv transportRing_[kTransportRing];
+    std::atomic<uint32_t> transportHead_{0};
+    uint32_t transportTail_ = 0;              // worker
+    bool lastPlaying_ = false;                // audio thread
+    int transportBeatsLeft_ = 0;              // audio thread
+    double lastLoggedBeat_ = -1e9;            // audio thread
+    double secs_ = 0.0;                       // audio thread
+    void noteTransport(const mpc::Transport& t, int n, double sr)
+    {
+        secs_ += n / (sr > 0 ? sr : 44100.0);
+        const bool edge = t.playing != lastPlaying_;
+        lastPlaying_ = t.playing;
+        if (edge && t.playing) { transportBeatsLeft_ = 10; lastLoggedBeat_ = -1e9; }
+        const double beat = std::floor(t.ppqPos);
+        if (!(edge || (transportBeatsLeft_ > 0 && beat != lastLoggedBeat_))) return;
+        if (!edge) --transportBeatsLeft_;
+        lastLoggedBeat_ = beat;
+        const uint32_t h = transportHead_.load(std::memory_order_relaxed);
+        transportRing_[h % kTransportRing] = TransportEv{(float)secs_, t.ppqValid ? t.ppqPos : -9999.0, t.barStartPpq, t.playing, t.recording};
+        transportHead_.store(h + 1, std::memory_order_release);
+    }
+    void logTransport()
+    {
+        const uint32_t head = transportHead_.load(std::memory_order_acquire);
+        if (head - transportTail_ > (uint32_t)kTransportRing) transportTail_ = head - kTransportRing;
+        for (; transportTail_ != head; ++transportTail_)
+        {
+            const TransportEv& e = transportRing_[transportTail_ % kTransportRing];
+            lanes::clog("transport: %.2f s %s%s ppq %.3f bar %.3f%s", e.sec, e.playing ? "playing" : "stopped",
+                        e.recording ? " recording" : "", e.ppq, e.bar, e.playing && e.ppq < -1e-6 ? " (count-in: sequencer held)" : "");
+        }
+    }
+
     void logMoves()
     {
         const uint32_t head = moveHead_.load(std::memory_order_acquire);
@@ -1141,7 +1199,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2702;
+        info.version      = 2703;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -2183,6 +2241,7 @@ private:
         {
             bool any = false;
             logMoves();
+            logTransport();
             if (nowMs() - statAt_ >= 10000)   // what reached where, every 10 s while anything moves (the log)
             {
                 statAt_ = nowMs();
