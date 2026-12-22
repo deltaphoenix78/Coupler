@@ -155,15 +155,15 @@
           "widget": "knob"
         },
         {
+          "param": "Send Seq to MPC",
+          "widget": "switch"
+        },
+        {
           "param": "Seq Favorites Only",
           "widget": "switch"
         },
         {
           "param": "Sound Favorites Only",
-          "widget": "switch"
-        },
-        {
-          "param": "Send Seq to MPC",
           "widget": "switch"
         },
         {

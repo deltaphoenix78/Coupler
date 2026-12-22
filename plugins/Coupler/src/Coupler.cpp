@@ -56,7 +56,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.7.1";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.7.2";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -1141,7 +1141,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2701;
+        info.version      = 2702;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
