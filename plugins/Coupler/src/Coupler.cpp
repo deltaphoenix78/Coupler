@@ -30,6 +30,7 @@
 #include "alsa_bridge.h"
 #include "log_file.h"
 #include "midi_fx.h"
+#include "count_in.h"
 #include "plugin_scan.h"
 #include "skin_merge.h"
 #include "xpl_preset.h"
@@ -56,7 +57,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.7.4";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.7.5";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -411,6 +412,14 @@ public:
 
         // 3. Route: pads go to the sequencer, unless "Pads to Sound" is on or there is no sequencer.
         //    Clip Mode Record ignores the track's MIDI; Play rests the sequencer and sends the track's MIDI to the sound.
+        {
+            const mpc::Transport& t = ctx.transport;
+            const double bpm = t.tempoValid && t.bpm > 1.0 ? t.bpm : 120.0;
+            const bool was = countIn_.holding();
+            countInHold_.store(countIn_.update(t.playing, t.recording, t.ppqValid, t.ppqPos, t.barStartPpq, n * bpm / 60.0 / ctx.sampleRate),
+                               std::memory_order_relaxed);
+            if (was != countIn_.holding()) countInEdge_.store(countIn_.holding() ? 1 : 2, std::memory_order_relaxed);
+        }
         const int clip = mpc::clamp(getInt(kClipMode), 0, 2);
         const bool hasSeq = slots_[0].active.load(std::memory_order_acquire) != nullptr;
         const bool padsToSound = getBool(kPadsToSound) || !hasSeq || clip == cmPlay;
@@ -446,7 +455,7 @@ public:
         lastTransportPlaying_ = ctx.transport.playing;
         noteTransport(ctx.transport, n, ctx.sampleRate);
         mpc::Transport fxTransport = ctx.transport;
-        if (fxTransport.playing && fxTransport.ppqValid && fxTransport.ppqPos < -1e-6) fxTransport.playing = fxTransport.recording = false;   // count-in
+        if (countInHold_.load(std::memory_order_relaxed)) fxTransport.playing = fxTransport.recording = false;   // count-in
         {
             if (slots_[1].notesOffPending) midiFx_.reset();   // the sound source lets go of everything anyway
             int nIn = 0;
@@ -765,9 +774,9 @@ public:
                 if (!host_ || !effect_) return 0;
                 const VstIntPtr r = host_(effect_, audioMasterGetTime, 0, value, nullptr, 0.0f);
                 VstTimeInfo* ti = reinterpret_cast<VstTimeInfo*>(r);
-                // 2.7.3: during the MPC's count-in (song position before the start, below zero) the sequencer is told
-                // the transport is still stopped, so it starts with the recording instead of 4 beats early
-                if (ti && countIn(*ti))
+                // 2.7.3/2.7.5: during the MPC's count-in (see count_in.h) the sequencer is told the transport is still
+                // stopped, so it starts with the recording instead of 4 beats early
+                if (ti && countInHold_.load(std::memory_order_relaxed))
                 {
                     static thread_local VstTimeInfo held;
                     held = *ti;
@@ -910,6 +919,9 @@ private:
     uint32_t transportTail_ = 0;              // worker
     bool lastPlaying_ = false;                // audio thread
     bool lastTransportPlaying_ = false;       // audio thread
+    lanes::CountInDetector countIn_;          // audio thread
+    std::atomic<bool> countInHold_{false};    // hosted plugins see a stopped transport (any thread reads)
+    std::atomic<int> countInEdge_{0};         // 1 hold began, 2 released (for the log)
     bool skinDirty_ = false;                  // worker: the outline choice changed, rewrite the skin when idle
     long long lastBusyAt_ = 0;                // worker
     int transportBeatsLeft_ = 0;              // audio thread
@@ -931,6 +943,8 @@ private:
     }
     void logTransport()
     {
+        if (const int e = countInEdge_.exchange(0, std::memory_order_relaxed))
+            lanes::clog(e == 1 ? "count-in: sequencer held until the recording starts" : "count-in over: sequencer starts");
         const uint32_t head = transportHead_.load(std::memory_order_acquire);
         if (head - transportTail_ > (uint32_t)kTransportRing) transportTail_ = head - kTransportRing;
         for (; transportTail_ != head; ++transportTail_)
@@ -938,7 +952,7 @@ private:
             const TransportEv& e = transportRing_[transportTail_ % kTransportRing];
             lanes::clog("transport: %.2f s %s%s ppq %.3f bar %.3f sample %.0f loop %s%.2f-%.2f%s", e.sec, e.playing ? "playing" : "stopped",
                         e.recording ? " recording" : "", e.ppq, e.bar, e.samplePos, e.cycling ? "on " : "off ", e.cs, e.ce,
-                        e.playing && e.ppq < -1e-6 ? " (count-in: sequencer held)" : "");
+                        "");
         }
     }
 
@@ -1208,7 +1222,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2704;
+        info.version      = 2705;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
