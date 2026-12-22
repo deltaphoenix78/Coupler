@@ -11,7 +11,7 @@ on. Instrument only: it does not run on the MPC Sample.
 
 1. Copy `deltaphoenix78 - VST - Coupler` into a `VST2 Plugins` folder on any drive, and restart the MPC.
 2. Add **Coupler** to a track. On **RACK** (F1) turn **Sequencer** and **Sound Source** to pick plugins. The lists
-   hold every instrument in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads `None (N) v2.7.3`:
+   hold every instrument in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads `None (N) v2.7.4`:
    N plugins found, and the version that is running.
 3. Press play. The sequencer's notes go to the sound source, whether the sequencer sends them as VST MIDI or on its own
    ALSA MIDI port (STROBE, Euclid, Acid, Sixteen04...).

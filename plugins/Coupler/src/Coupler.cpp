@@ -56,7 +56,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.7.3";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.7.4";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -321,6 +321,7 @@ public:
     {
         running_.store(false);
         if (worker_.joinable()) worker_.join();
+        if (skinDirty_) writeSkin();   // the outline choice not yet written (the plugin was removed within seconds)
         alsa_.stop();
         std::lock_guard<std::mutex> lk(uiMutex_);
         for (Slot& sl : slots_)
@@ -439,6 +440,10 @@ public:
         // sound source plays and what Seq Out sends, so a recorded clip holds what you heard. "Seq + Pads": the pads'
         // notes for the sound source go through them too.
         const bool fxPads = padsToSound && getInt(kFxInput) == 1;
+        // 2.7.4: when the transport stops, the sound source lets go of everything (some sequencers stop without
+        // sending their last note-offs, which left notes hanging)
+        if (lastTransportPlaying_ && !ctx.transport.playing) slots_[1].notesOffPending = true;
+        lastTransportPlaying_ = ctx.transport.playing;
         noteTransport(ctx.transport, n, ctx.sampleRate);
         mpc::Transport fxTransport = ctx.transport;
         if (fxTransport.playing && fxTransport.ppqValid && fxTransport.ppqPos < -1e-6) fxTransport.playing = fxTransport.recording = false;   // count-in
@@ -898,12 +903,15 @@ private:
     }
 
     // 2.7.3 diagnostics: the MPC's transport for the first beats after Play (count-in), written by the worker
-    struct TransportEv { float sec; double ppq, bar; bool playing, recording; };
+    struct TransportEv { float sec; double ppq, bar, samplePos, cs, ce; bool playing, recording, cycling; };
     static constexpr int kTransportRing = 64;
     TransportEv transportRing_[kTransportRing];
     std::atomic<uint32_t> transportHead_{0};
     uint32_t transportTail_ = 0;              // worker
     bool lastPlaying_ = false;                // audio thread
+    bool lastTransportPlaying_ = false;       // audio thread
+    bool skinDirty_ = false;                  // worker: the outline choice changed, rewrite the skin when idle
+    long long lastBusyAt_ = 0;                // worker
     int transportBeatsLeft_ = 0;              // audio thread
     double lastLoggedBeat_ = -1e9;            // audio thread
     double secs_ = 0.0;                       // audio thread
@@ -912,13 +920,13 @@ private:
         secs_ += n / (sr > 0 ? sr : 44100.0);
         const bool edge = t.playing != lastPlaying_;
         lastPlaying_ = t.playing;
-        if (edge && t.playing) { transportBeatsLeft_ = 10; lastLoggedBeat_ = -1e9; }
+        if (edge && t.playing) { transportBeatsLeft_ = 12; lastLoggedBeat_ = -1e9; }
         const double beat = std::floor(t.ppqPos);
         if (!(edge || (transportBeatsLeft_ > 0 && beat != lastLoggedBeat_))) return;
         if (!edge) --transportBeatsLeft_;
         lastLoggedBeat_ = beat;
         const uint32_t h = transportHead_.load(std::memory_order_relaxed);
-        transportRing_[h % kTransportRing] = TransportEv{(float)secs_, t.ppqValid ? t.ppqPos : -9999.0, t.barStartPpq, t.playing, t.recording};
+        transportRing_[h % kTransportRing] = TransportEv{(float)secs_, t.ppqValid ? t.ppqPos : -9999.0, t.barStartPpq, t.samplePos, t.cycleStartPpq, t.cycleEndPpq, t.playing, t.recording, t.cycling};
         transportHead_.store(h + 1, std::memory_order_release);
     }
     void logTransport()
@@ -928,8 +936,9 @@ private:
         for (; transportTail_ != head; ++transportTail_)
         {
             const TransportEv& e = transportRing_[transportTail_ % kTransportRing];
-            lanes::clog("transport: %.2f s %s%s ppq %.3f bar %.3f%s", e.sec, e.playing ? "playing" : "stopped",
-                        e.recording ? " recording" : "", e.ppq, e.bar, e.playing && e.ppq < -1e-6 ? " (count-in: sequencer held)" : "");
+            lanes::clog("transport: %.2f s %s%s ppq %.3f bar %.3f sample %.0f loop %s%.2f-%.2f%s", e.sec, e.playing ? "playing" : "stopped",
+                        e.recording ? " recording" : "", e.ppq, e.bar, e.samplePos, e.cycling ? "on " : "off ", e.cs, e.ce,
+                        e.playing && e.ppq < -1e-6 ? " (count-in: sequencer held)" : "");
         }
     }
 
@@ -1199,7 +1208,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2703;
+        info.version      = 2704;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1659,7 +1668,7 @@ private:
         }
         writeAtomically(outlinePath(), text);
         lanes::clog("slot %s: outline from %s after the next MPC restart", kSlotId[s], folder.c_str());
-        writeSkin();
+        skinDirty_ = true;   // 2.7.4: written once nothing has loaded for a few seconds (rebuilding it held up every load)
     }
 
     std::string favoritesPath() const
@@ -1771,6 +1780,13 @@ private:
 
     // Build TUI.json (and Q-Links.json) from the shipped skin plus the favorites' panels. Returns false on failure.
     bool writeSkin()
+    {
+        const long long t0 = nowMs();
+        const bool ok = writeSkinNow();
+        lanes::clog("skin written in %lld ms", nowMs() - t0);
+        return ok;
+    }
+    bool writeSkinNow()
     {
         if (own_.empty()) return false;
         const std::string skins = own_ + "/Plugin Skins";
@@ -2312,7 +2328,10 @@ private:
                                 listMode(s), slots_[s].choiceCount.load(), want > 0 ? plugins_[(size_t)want - 1].name.c_str() : "None",
                                 sl.loadedIndex > 0 ? plugins_[(size_t)sl.loadedIndex - 1].name.c_str() : "None");
                     if (want > 0) alsa_.beforeLoad(s);
+                    const long long tl = nowMs();
                     Hosted* h = want > 0 ? load(s, want) : nullptr;
+                    if (want > 0) lanes::clog("slot %s: %s opened in %lld ms (picker rested %lld ms)", kSlotId[s], plugins_[(size_t)want - 1].name.c_str(),
+                                              nowMs() - tl, tl - sl.pickerMovedAt.load(std::memory_order_acquire));
                     {
                         std::lock_guard<std::mutex> lk(uiMutex_);
                         sl.missingFolder.clear();
@@ -2324,11 +2343,18 @@ private:
                 if (changed) scanPresets(s);
                 refreshProxies(s, changed);
                 if (changed && want > 0) preferOutline(s, plugins_[(size_t)want - 1].folder);
+                if (changed) lastBusyAt_ = nowMs();
                 syncPreset(s);
                 if (changed) syncPanel(s);
                 any = true;
             }
             if (any) displayUpdatePending_.store(true, std::memory_order_release);
+            if (skinDirty_ && nowMs() - lastBusyAt_ > 4000 && !slots_[0].configDirty.load() && !slots_[1].configDirty.load())
+            {
+                skinDirty_ = false;
+                std::lock_guard<std::mutex> loadLock(loaderMutex_);
+                writeSkin();
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(15));
         }
     }
