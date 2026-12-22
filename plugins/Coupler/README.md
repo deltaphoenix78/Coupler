@@ -11,7 +11,7 @@ on. Instrument only: it does not run on the MPC Sample.
 
 1. Copy `deltaphoenix78 - VST - Coupler` into a `VST2 Plugins` folder on any drive, and restart the MPC.
 2. Add **Coupler** to a track. On **RACK** (F1) turn **Sequencer** and **Sound Source** to pick plugins. The lists
-   hold every instrument in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads `None (N) v2.6.4`:
+   hold every instrument in the `VST2 Plugins` folder of every drive, A to Z. All the way down reads `None (N) v2.7.0`:
    N plugins found, and the version that is running.
 3. Press play. The sequencer's notes go to the sound source, whether the sequencer sends them as VST MIDI or on its own
    ALSA MIDI port (STROBE, Euclid, Acid, Sixteen04...).
@@ -23,6 +23,33 @@ on. Instrument only: it does not run on the MPC Sample.
    Coupler's presets, which save the whole pairing). Presets a player saved on the MPC for that plugin are not listed.
 7. **Seq Level / Sound Level** and **Mute** set each plugin's own volume (only a few sequencers make sound). **Seq Mute**
    also pauses the sequencer: its notes stop reaching the sound source (and Coupler Seq Out) until you turn it off.
+
+## MIDI effects (RACK, sub-pages FX 1 and FX 2)
+
+Press **F1** again for **FX 1**, and again for **FX 2**. These change the sequencer's notes on the way to the sound
+source, so they work with any sequencer. What they make is also what Coupler Seq Out sends, so a recorded clip holds
+what you heard. Every default leaves the notes alone, so older projects play as before.
+
+- **FX On**: all of the effects on or bypassed. **FX Input**: **Sequencer**, or **Seq + Pads** (the pads' notes for the
+  sound source go through the effects too, with Pads to Sound; then Coupler Seq Out sends nothing in Live mode, so the
+  notes can't come back around).
+- **Chance**: the share of notes that play (100 % = all). Steady hats stop sounding robotic.
+- **Chord** (Octave, Fifth, Major, Minor, Sus2, Sus4, Maj7, Min7, Dom7, Dim, Aug, **In Scale**, **In Scale 7**: stacked
+  in the Scale), **Voicing** (Close, Inv 1, Inv 2, Open, Bass Oct), **Strum** (ms between the chord's notes).
+- **Oct Chance / Oct Range**: now and then a note jumps +1, -1, +/-1 or +/-2 octaves (acid lines).
+- **Scale / Scale Root**: every note moves to the nearest note of the scale (Major, Minor, modes, pentatonics, Blues).
+- **Ratchet** (chance), **Rat Count** (2-8 hits), **Rat Rate** (1/64-1/16), **Rat Fade** (the last hit's velocity drop):
+  a note turns into a burst (trap hats, snare fills).
+- **Hum Time** (0-30 ms late, never early) and **Hum Vel** (+/- %): small random timing and velocity changes.
+- **Delay** (Off, 1/32-1/2, tempo synced), **Dly Repeats** (1-8), **Dly Decay** (velocity drop per repeat), **Dly Pitch**
+  (0, +12, -12, +7, +5, -5 per repeat): MIDI echoes.
+- **Arp** (Up, Down, Up/Down, Random, As Played), **Arp Rate**, **Arp Octaves** (1-4), **Arp Gate**: the notes held
+  (a sequencer step, or the chord Chord made from it) are played one by one, on the beat. A step only gives the arp
+  notes while it is held, so a short step gate plays only one or two notes: use a longer gate, or Chord.
+
+Order: Chance, Chord, Octave, Scale, Arp, Ratchet, Humanize, Delay. A key that overlaps itself (echoes) is ended and
+started again, so nothing hangs. After an update, the FX pages sit on RACK after the MPC restarts once (before that they
+show on their own function key).
 
 ## Recording the sequencer as a clip (Clip Mode, Coupler Seq Out)
 

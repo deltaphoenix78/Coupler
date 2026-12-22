@@ -37,6 +37,7 @@ if [ -f /usr/include/alsa/asoundlib.h ]; then
   export LD_LIBRARY_PATH="$P/build/mock_alsa${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 c++ -std=c++17 -O1 -I"$SDK/framework" "$P/tests/coupler_test.cpp" -ldl -lpthread -o "$P/build/coupler_test"
+c++ -std=c++17 -O1 -I"$SDK/framework" "$P/tests/midi_fx_test.cpp" -o "$P/build/midi_fx_test"
 set +e
 "$P/build/coupler_test" "$D/deltaphoenix78 - VST - Coupler/VST/native/coupler.so"; rc=$?
 # a second process is a new MPC run: the favorite saved above now has its panel in the skin
@@ -44,4 +45,5 @@ set +e
 set -e
 # the skin Coupler wrote (with a favorite's panel in it) must still pass the SDK's checks
 python3 tools/validate.py "$D/deltaphoenix78 - VST - Coupler" | tail -1
+"$P/build/midi_fx_test" > /dev/null || rc=1
 exit $rc

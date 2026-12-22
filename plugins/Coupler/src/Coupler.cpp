@@ -29,6 +29,7 @@
 #include "mpc_plugin.h"
 #include "alsa_bridge.h"
 #include "log_file.h"
+#include "midi_fx.h"
 #include "plugin_scan.h"
 #include "skin_merge.h"
 #include "xpl_preset.h"
@@ -55,7 +56,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.6.4";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.7.0";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -96,6 +97,10 @@ enum : int
     kLockBase = kExtraBase + kSeqExtra,             // 2.5: "Seq Lock", "Sound Lock" (the picker can't change the plugin)
     kSeqList = kLockBase + kSlots,                  // 2.5: Sequencer picker lists "Sequencers" (MIDI senders) or "All"
     kSndList,                                       // 2.6.1: Sound Source picker lists "All Plugins" or hides MIDI senders
+    kFxBase,                                        // 2.7: MIDI effects on the sequencer's notes (see midi_fx.h)
+    kFxOn = kFxBase, kFxChance, kFxHumTime, kFxHumVel, kFxScale, kFxRoot, kFxOctChance, kFxOctRange,
+    kFxChord, kFxVoicing, kFxStrum, kFxInput, kFxRatchet, kFxRatCount, kFxRatRate, kFxRatFade,
+    kFxDelay, kFxDlyRepeats, kFxDlyDecay, kFxDlyPitch, kFxArp, kFxArpRate, kFxArpOct, kFxArpGate,
     kNumParams
 };
 enum ClipMode : int { cmLive = 0, cmRecord, cmPlay };
@@ -262,6 +267,37 @@ public:
         addParam(mpc::boolParam("snd_lock", "Sound Lock", false));
         addParam(mpc::choiceParam("seq_list", "Seq List", {"Sequencers", "All Plugins"}, 0));
         addParam(mpc::choiceParam("snd_list", "Sound List", {"All Plugins", "Hide Sequencers"}, 0));   // 2.6.1
+        // 2.7, appended: MIDI effects between the sequencer and the sound source (RACK's FX 1 and FX 2 sub-pages).
+        // Every default leaves the notes as they are, so older projects play as before.
+        {
+            auto list = [](const char* const* names, int n) { return std::vector<std::string>(names, names + n); };
+            std::vector<std::string> delays{"Off"};
+            for (int i = 0; i < kFxDivCount; ++i) delays.push_back(kFxDivNames[i]);
+            addParam(mpc::boolParam("fx_on", "FX On", true));
+            addParam(mpc::floatParam("fx_chance", "Chance", 0.0f, 100.0f, 100.0f, "%", 0));
+            addParam(mpc::floatParam("fx_hum_time", "Hum Time", 0.0f, 30.0f, 0.0f, "ms", 0));
+            addParam(mpc::floatParam("fx_hum_vel", "Hum Vel", 0.0f, 50.0f, 0.0f, "%", 0));
+            addParam(mpc::choiceParam("fx_scale", "Scale", list(kFxScaleNames, kFxScaleCount), 0));
+            addParam(mpc::choiceParam("fx_root", "Scale Root", list(kFxRootNames, 12), 0));
+            addParam(mpc::floatParam("fx_oct_chance", "Oct Chance", 0.0f, 100.0f, 0.0f, "%", 0));
+            addParam(mpc::choiceParam("fx_oct_range", "Oct Range", list(kFxOctRangeNames, kFxOctRangeCount), 0));
+            addParam(mpc::choiceParam("fx_chord", "Chord", list(kFxChordNames, kFxChordCount), 0));
+            addParam(mpc::choiceParam("fx_voicing", "Voicing", list(kFxVoicingNames, kFxVoicingCount), 0));
+            addParam(mpc::floatParam("fx_strum", "Strum", 0.0f, 50.0f, 0.0f, "ms", 0));
+            addParam(mpc::choiceParam("fx_input", "FX Input", {"Sequencer", "Seq + Pads"}, 0));
+            addParam(mpc::floatParam("fx_ratchet", "Ratchet", 0.0f, 100.0f, 0.0f, "%", 0));
+            addParam(mpc::choiceParam("fx_rat_count", "Rat Count", list(kFxRatCountNames, kFxRatCountCount), 0));
+            addParam(mpc::choiceParam("fx_rat_rate", "Rat Rate", list(kFxRatRateNames, kFxRatRateCount), 1));
+            addParam(mpc::floatParam("fx_rat_fade", "Rat Fade", 0.0f, 100.0f, 0.0f, "%", 0));
+            addParam(mpc::choiceParam("fx_delay", "Delay", delays, 0));
+            addParam(mpc::intParam("fx_dly_repeats", "Dly Repeats", 1, 8, 3));
+            addParam(mpc::floatParam("fx_dly_decay", "Dly Decay", 0.0f, 100.0f, 30.0f, "%", 0));
+            addParam(mpc::choiceParam("fx_dly_pitch", "Dly Pitch", list(kFxDlyPitchNames, kFxDlyPitchCount), 0));
+            addParam(mpc::choiceParam("fx_arp", "Arp", list(kFxArpNames, kFxArpCount), 0));
+            addParam(mpc::choiceParam("fx_arp_rate", "Arp Rate", list(kFxDivNames, kFxDivCount), 2));
+            addParam(mpc::intParam("fx_arp_oct", "Arp Octaves", 1, 4, 1));
+            addParam(mpc::floatParam("fx_arp_gate", "Arp Gate", 10.0f, 100.0f, 50.0f, "%", 0));
+        }
 
         own_ = mpc::pluginFolder();
         plugins_ = scanPlugins(own_);
@@ -399,11 +435,27 @@ public:
                 if (!slots_[0].curOut[i].isNoteOn()) slots_[0].curOut[keep++] = slots_[0].curOut[i];
             slots_[0].curCount = keep;
         }
-        if (clip == cmRecord || (clip == cmLive && getBool(kSendSeq)))   // out of "Coupler Seq Out", for a track to record
+        // 2.7: the MIDI effects (Chance, Chord, Octave, Scale, Arp, Ratchet, Humanize, Delay). What they make is what the
+        // sound source plays and what Seq Out sends, so a recorded clip holds what you heard. "Seq + Pads": the pads'
+        // notes for the sound source go through them too.
+        const bool fxPads = padsToSound && getInt(kFxInput) == 1;
+        {
+            if (slots_[1].notesOffPending) midiFx_.reset();   // the sound source lets go of everything anyway
+            int nIn = 0;
+            const int a = slots_[0].curCount, b = fxPads ? numTrack : 0;
+            for (int i = 0, j = 0; (i < a || j < b) && nIn < kMaxEvents;)   // merge by time
+            {
+                const bool fromSeq = j >= b || (i < a && slots_[0].curOut[i].sampleOffset <= track[j].sampleOffset);
+                fxIn_[nIn++] = fromSeq ? slots_[0].curOut[i++] : track[j++];
+            }
+            slots_[0].curCount = midiFx_.process(fxIn_, nIn, n, ctx.sampleRate, ctx.transport, fxSettings(), slots_[0].curOut, kMaxEvents);
+        }
+        // (not with the pads in the effects in Live: the pads' notes would come back to the track and round again)
+        if (clip == cmRecord || (clip == cmLive && getBool(kSendSeq) && !fxPads))   // out of "Coupler Seq Out", for a track to record
             for (int i = 0; i < slots_[0].curCount; ++i) alsa_.send(slots_[0].curOut[i]);
         if (slots_[1].active.load(std::memory_order_relaxed))
             statFed_.fetch_add((uint32_t)(slots_[0].curCount + (padsToSound ? numTrack : 0)), std::memory_order_relaxed);
-        runSlot(1, padsToSound ? track : nullptr, padsToSound ? numTrack : 0,
+        runSlot(1, padsToSound && !fxPads ? track : nullptr, padsToSound && !fxPads ? numTrack : 0,
                 slots_[0].curOut, slots_[0].curCount, outL, outR, n);
 
         const float master = dbToGain(get(kMaster));
@@ -460,6 +512,7 @@ public:
         if (index == kSeqList) { slots_[0].choicesDirty.store(true, std::memory_order_release); return; }
         if (index == kSndList) { slots_[1].choicesDirty.store(true, std::memory_order_release); return; }
         if (index >= kLockBase && index < kLockBase + kSlots) return;
+        if (index >= kFxBase && index < kNumParams) return;   // 2.7: the effects read their values in process()
         if (index >= kQlBase && index < kClipMode)
         {
             // a Q-Link (or a control bound to one) moved: pass it to the proxy it stands for
@@ -1088,7 +1141,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2604;
+        info.version      = 2700;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1696,9 +1749,24 @@ private:
         }
         if (genericTab >= 0) tabs->items.erase(tabs->items.begin() + genericTab);
         std::vector<json::Value> laterTabs;   // the build's pages after GEN (SETUP) go after SEQ (F2) and SOUND (F3)
+        int fxSubOfTab[16] = {};              // 2.7: built Q-Link Tab number of an "FX n" page -> its RACK sub-tab (1-based)
         for (size_t i = 0; i < tabs->items.size();)
         {
             json::Value* f = tabs->items[i].get("fnKeyIndex");
+            const json::Value* nm = tabs->items[i].get("tabName");
+            if (f && nm && nm->text.rfind("FX ", 0) == 0)
+            {
+                // the MIDI effects pages are sub-pages of RACK (F1): all six function keys are taken
+                const int sub = std::atoi(nm->text.c_str() + 3);
+                const int builtTab = (int)f->asInt() + 1;
+                if (builtTab >= 0 && builtTab < 16) fxSubOfTab[builtTab] = sub + 1;
+                f->text = "0";
+                if (json::Value* si = tabs->items[i].get("fnKeySubIndex")) si->text = std::to_string(sub);
+                else tabs->items[i].add("fnKeySubIndex", json::Value::num(sub));
+                laterTabs.push_back(tabs->items[i]);
+                tabs->items.erase(tabs->items.begin() + (long)i);
+                continue;
+            }
             if (f && f->asInt() >= 2)
             {
                 f->text = std::to_string(f->asInt() + 1);
@@ -1752,7 +1820,15 @@ private:
                             if (t->asInt() == 2) { genericQ = qMap->items[i]; qMap->items.erase(qMap->items.begin() + (long)i); break; }
                     for (json::Value& e : qMap->items)   // and their Q-Link maps with them
                         if (json::Value* t = e.get("Tab"))
-                            if (t->asInt() >= 3) t->text = std::to_string(t->asInt() + 1);
+                        {
+                            const long long tn = t->asInt();
+                            if (tn >= 0 && tn < 16 && fxSubOfTab[tn])   // an FX page: RACK's sub-tab
+                            {
+                                t->text = "1";
+                                if (json::Value* st = e.get("SubTab")) st->text = std::to_string(fxSubOfTab[tn]);
+                            }
+                            else if (tn >= 3) t->text = std::to_string(tn + 1);
+                        }
                 }
 
         // generic page: Q-Link q -> template knob m (the GEN tab's map points at Seq P1..P16)
@@ -2212,6 +2288,27 @@ private:
     std::atomic<float> sr_{44100.0f};
     std::atomic<int> block_{512};
     float masterGain_ = -1.0f;
+    lanes::MidiFx midiFx_;                  // audio thread
+    mpc::MidiEvent fxIn_[kMaxEvents];       // audio thread
+
+    lanes::FxSettings fxSettings() const
+    {
+        lanes::FxSettings f;
+        f.on = getBool(kFxOn);
+        f.keep = get(kFxChance) * 0.01f;
+        f.humMs = get(kFxHumTime);
+        f.humVel = get(kFxHumVel) * 0.01f;
+        f.scale = getInt(kFxScale); f.root = getInt(kFxRoot);
+        f.octChance = get(kFxOctChance) * 0.01f; f.octRange = getInt(kFxOctRange);
+        f.chord = getInt(kFxChord); f.voicing = getInt(kFxVoicing);
+        f.strumMs = get(kFxStrum);
+        f.ratChance = get(kFxRatchet) * 0.01f; f.ratCount = getInt(kFxRatCount); f.ratRate = getInt(kFxRatRate);
+        f.ratFade = get(kFxRatFade) * 0.01f;
+        f.delay = getInt(kFxDelay); f.dlyRepeats = getInt(kFxDlyRepeats); f.dlyDecay = get(kFxDlyDecay) * 0.01f;
+        f.dlyPitch = getInt(kFxDlyPitch);
+        f.arp = getInt(kFxArp); f.arpRate = getInt(kFxArpRate); f.arpOct = getInt(kFxArpOct); f.arpGate = get(kFxArpGate) * 0.01f;
+        return f;
+    }
     bool lastSeqMuted_ = false;
     bool lastPadsToSound_ = false;
     int lastClipMode_ = 0;

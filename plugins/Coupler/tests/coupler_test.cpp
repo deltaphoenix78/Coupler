@@ -55,7 +55,7 @@ struct Rack
         fx->dispatcher(fx, effSetSampleRate, 0, 0, nullptr, 44100.0f);
         fx->dispatcher(fx, effSetBlockSize, 0, 128, nullptr, 0.0f);
         fx->dispatcher(fx, effOpen, 0, 0, nullptr, 0.0f);
-        fx->setParameter(fx, fx->numParams - 2, 1.0f);   // Seq List (second to last): All Plugins (the tests pick Pulse Seq; one test checks the list)
+        fx->setParameter(fx, 3861, 1.0f);   // Seq List: All Plugins (the tests pick Pulse Seq; one test checks the list)
         fx->dispatcher(fx, effMainsChanged, 0, 1, nullptr, 0.0f);
         fx->dispatcher(fx, effStartProcess, 0, 0, nullptr, 0.0f);
         numParams = fx->numParams;
@@ -137,6 +137,7 @@ constexpr int kClip = kQl + 256;         // Clip Mode: Live 0, Record 0.5, Play 
 constexpr int kSeqFavOnly = kClip + 1, kSndFavOnly = kClip + 2, kSendSeq = kClip + 3, kSeqOutStatus = kClip + 4;
 constexpr bool kSeqFilterTest = true;    // 2.6: the Sequencers list is back (decided once at insert)
 constexpr int kSeqLock = kClip + 5 + 1536, kSndLock = kSeqLock + 1, kSeqList = kSeqLock + 2, kSndList = kSeqLock + 3;   // 2.5, 2.6.1
+constexpr int kFxOn = kSeqLock + 4, kFxChance = kFxOn + 1;   // 2.7
 
 // "Q-Link <q>" of the Screen Mode map entry for Tab/SubTab in a Q-Links.json text, or -1.
 static int qlinkOf(const std::string& text, int tab, int sub, int q)
@@ -209,7 +210,7 @@ int main(int argc, char** argv)
     bool hasPortSeq = false;
     {
         Rack rack(lib);
-        CHECK(rack.numParams == 12 + 2048 + 2 + 256 + 1 + 4 + 1536 + 4, "parameter count %d", rack.numParams);
+        CHECK(rack.numParams == 12 + 2048 + 2 + 256 + 1 + 4 + 1536 + 4 + 24, "parameter count %d", rack.numParams);
         // 2.5: the Sequencer picker lists only plugins that can send MIDI by default; the tests below use them all
         {
             rack.fx->setParameter(rack.fx, kSeqList, 0.0f);   // Sequencers (the default)
@@ -314,6 +315,22 @@ int main(int argc, char** argv)
             }
             std::printf("INFO  lit Shown values reported to the MPC: %d of %d (first missing at Root %d)\n", ok, n, firstBad);
             CHECK(ok == n, "every value the hosted plugin changes itself is reported to the MPC (no frozen controls)");
+        }
+        // 2a3. 2.7: the MIDI effects sit between the sequencer and the sound source: Chance 0 % plays nothing,
+        // FX On off plays again, Chance 100 % plays again
+        {
+            rack.fx->setParameter(rack.fx, kFxChance, 0.0f);
+            rack.render(0.3);
+            const double none = rack.render(1.0);
+            rack.fx->setParameter(rack.fx, kFxOn, 0.0f);
+            rack.render(0.3);
+            const double bypass = rack.render(1.0);
+            rack.fx->setParameter(rack.fx, kFxOn, 1.0f);
+            rack.fx->setParameter(rack.fx, kFxChance, 1.0f);
+            rack.render(0.3);
+            const double back = rack.render(1.0);
+            std::printf("INFO  MIDI effects: Chance 0 %% RMS %.4f, FX On off %.4f, Chance 100 %% %.4f\n", none, bypass, back);
+            CHECK(none < 0.002 && bypass > 0.01 && back > 0.01, "MIDI effects: Chance drops the sequencer's notes, FX On off bypasses them");
         }
         // 2b. Seq Lock: the picker springs back and nothing else loads
         {

@@ -171,6 +171,112 @@
           "widget": "knob"
         }
       ]
+    },
+    {
+      "name": "FX 1",
+      "controls": [
+        {
+          "param": "FX On",
+          "widget": "switch"
+        },
+        {
+          "param": "Scale",
+          "widget": "knob"
+        },
+        {
+          "param": "Chord",
+          "widget": "knob"
+        },
+        {
+          "param": "Ratchet",
+          "widget": "knob"
+        },
+        {
+          "param": "Chance",
+          "widget": "knob"
+        },
+        {
+          "param": "Scale Root",
+          "widget": "knob"
+        },
+        {
+          "param": "Voicing",
+          "widget": "knob"
+        },
+        {
+          "param": "Rat Count",
+          "widget": "knob"
+        },
+        {
+          "param": "Hum Time",
+          "widget": "knob"
+        },
+        {
+          "param": "Oct Chance",
+          "widget": "knob"
+        },
+        {
+          "param": "Strum",
+          "widget": "knob"
+        },
+        {
+          "param": "Rat Rate",
+          "widget": "knob"
+        },
+        {
+          "param": "Hum Vel",
+          "widget": "knob"
+        },
+        {
+          "param": "Oct Range",
+          "widget": "knob"
+        },
+        {
+          "param": "FX Input",
+          "widget": "knob"
+        },
+        {
+          "param": "Rat Fade",
+          "widget": "knob"
+        }
+      ]
+    },
+    {
+      "name": "FX 2",
+      "controls": [
+        {
+          "param": "Delay",
+          "widget": "knob"
+        },
+        {
+          "param": "Dly Repeats",
+          "widget": "knob"
+        },
+        {
+          "param": "Dly Decay",
+          "widget": "knob"
+        },
+        {
+          "param": "Dly Pitch",
+          "widget": "knob"
+        },
+        {
+          "param": "Arp",
+          "widget": "knob"
+        },
+        {
+          "param": "Arp Rate",
+          "widget": "knob"
+        },
+        {
+          "param": "Arp Octaves",
+          "widget": "knob"
+        },
+        {
+          "param": "Arp Gate",
+          "widget": "knob"
+        }
+      ]
     }
   ],
   "style": {
