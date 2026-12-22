@@ -55,7 +55,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.6.3";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.6.4";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -422,10 +422,14 @@ public:
             // At most kNotifyBudget a time, the rest next time: a sequencer whose display values move all the time
             // (πClideaN's playhead, lane flashes, LFO traces) made one burst of hundreds of calls into the MPC from
             // the audio thread every 50 ms, a recurring click (2.4.5).
+            // The start word is fixed for the pass (2.6.4): moving the cursor inside the loop made it skip words
+            // (start, +2, +5, +9, ...), so some values were never reported and their controls froze on screen
+            // (Sixteen04's lit fader caps, "Shown 1..64", while the step values underneath changed).
             int budget = kNotifyBudget;
+            const int start = notifyCursor_;
             for (int i = 0; i < kAutomateWords && budget > 0; ++i)
             {
-                const int w = (notifyCursor_ + i) % kAutomateWords;
+                const int w = (start + i) % kAutomateWords;
                 uint32_t m = automatePending_[w].exchange(0, std::memory_order_acq_rel);
                 while (m && budget > 0)
                 {
@@ -1084,7 +1088,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2603;
+        info.version      = 2604;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;

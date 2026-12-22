@@ -25,10 +25,12 @@ static VstTimeInfo gTime;
 static int gFails = 0;
 #define CHECK(cond, ...) do { if (cond) { std::printf("PASS  "); } else { std::printf("FAIL  "); ++gFails; } std::printf(__VA_ARGS__); std::printf("\n"); } while (0)
 
-static VstIntPtr host(AEffect*, VstInt32 op, VstInt32, VstIntPtr, void* ptr, float)
+static std::atomic<float> gNotified[4096];   // the last value Coupler reported per parameter (audioMasterAutomate)
+static VstIntPtr host(AEffect*, VstInt32 op, VstInt32 index, VstIntPtr, void* ptr, float opt)
 {
     switch (op)
     {
+        case audioMasterAutomate: if (index >= 0 && index < 4096) gNotified[index].store(opt); return 0;
         case audioMasterVersion: return 2400;
         case audioMasterGetTime: return (VstIntPtr)&gTime;
         case audioMasterGetSampleRate: return 44100;
@@ -293,6 +295,25 @@ int main(int argc, char** argv)
             rack.render(1.0);
             std::printf("INFO  slow drag on Root: %s -> %s (value %.3f)\n", start.c_str(), rack.display(root).c_str(), rack.fx->getParameter(rack.fx, root));
             CHECK(rack.fx->getParameter(rack.fx, root) > 0.35f, "a slow drag on a stepped control moves it while the plugin keeps refreshing its display");
+        }
+        // 2a2. 2.6.4: values the hosted plugin sets itself, one at a time and far apart (Pulse Seq lights one of 600
+        // "Shown" values per Root, like Sixteen04's fader caps), are all reported to the MPC. The notify loop skipped
+        // words before, so most of Sixteen04's caps froze on screen while the steps underneath changed.
+        {
+            const int root = kProxy + 1;
+            int ok = 0, n = 0, firstBad = -1;
+            for (int r = 36; r <= 84; r += 3)
+            {
+                for (auto& v : gNotified) v.store(-1.0f);
+                rack.fx->setParameter(rack.fx, root, (float)(r - 36) / 48.0f);
+                rack.render(0.3);
+                const int pi = kProxy + 3 + (r - 36) * 12;
+                ++n;
+                if (gNotified[pi].load() == 1.0f && rack.fx->getParameter(rack.fx, pi) == 1.0f) ++ok;
+                else if (firstBad < 0) firstBad = r;
+            }
+            std::printf("INFO  lit Shown values reported to the MPC: %d of %d (first missing at Root %d)\n", ok, n, firstBad);
+            CHECK(ok == n, "every value the hosted plugin changes itself is reported to the MPC (no frozen controls)");
         }
         // 2b. Seq Lock: the picker springs back and nothing else loads
         {

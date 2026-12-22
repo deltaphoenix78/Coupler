@@ -48,3 +48,43 @@
      0.00 plugins: 0 found, 0 can send MIDI (0 checked now, the rest remembered)
      0.00 instance 0x7f89b0680010 started
      0.00 Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source
+
+==== Coupler 2.6.3 ====
+     0.00 plugins: 0 found, 0 can send MIDI (0 checked now, the rest remembered)
+     0.00 instance 0x7f2b95137010 started
+     0.00 Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source
+
+==== Coupler 2.6.3 ====
+     0.00 plugins: 0 found, 0 can send MIDI (0 checked now, the rest remembered)
+     0.00 instance 0x7f84906de010 started
+     0.00 Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source
+
+==== Coupler 2.6.3 ====
+     0.00 plugins: 0 found, 0 can send MIDI (0 checked now, the rest remembered)
+     0.00 instance 0x7f409eec3010 started
+     0.00 Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source
+
+==== Coupler 2.6.3 ====
+     0.00 plugins: 0 found, 0 can send MIDI (0 checked now, the rest remembered)
+     0.00 instance 0x7fcac1123010 started
+     0.00 Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source
+
+==== Coupler 2.6.3 ====
+     0.00 plugins: 0 found, 0 can send MIDI (0 checked now, the rest remembered)
+     0.00 instance 0x7f437f112010 started
+     0.00 Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source
+
+==== Coupler 2.6.3 ====
+     0.00 plugins: 0 found, 0 can send MIDI (0 checked now, the rest remembered)
+     0.00 instance 0x7fe9e60b7010 started
+     0.00 Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source
+
+==== Coupler 2.6.4 ====
+     0.00 plugins: 0 found, 0 can send MIDI (0 checked now, the rest remembered)
+     0.00 instance 0x7fe8b006d010 started
+     0.00 Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source
+
+==== Coupler 2.6.4 ====
+     0.00 plugins: 0 found, 0 can send MIDI (0 checked now, the rest remembered)
+     0.00 instance 0x7fcd439ce010 started
+     0.00 Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source
