@@ -183,3 +183,19 @@
      0.00 skin written in 0 ms
      0.00 instance 0x7f2355990010 started
      0.00 Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source
+
+==== Coupler 2.7.6 ====
+     0.00 plugins: 0 found, 0 can send MIDI (0 checked now, the rest remembered)
+     0.00 skin written in 0 ms
+     0.00 instance 0x7f0a9f6ea010 started
+     0.00 Seq Out: no MIDI port
+     0.15 Seq Out: no MIDI port
+     0.44 Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source
+
+==== Coupler 2.7.6 ====
+     0.00 plugins: 0 found, 0 can send MIDI (0 checked now, the rest remembered)
+     0.00 skin written in 0 ms
+     0.00 instance 0x7f9a714e8010 started
+     0.00 Seq Out: no MIDI port
+     0.00 Coupler: ALSA sequencer not available; sequencers that use their own MIDI port will not reach the sound source
+     0.18 Seq Out: no MIDI port

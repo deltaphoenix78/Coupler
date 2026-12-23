@@ -57,7 +57,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.7.5";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.7.6";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -257,7 +257,7 @@ public:
         addParam(mpc::boolParam("seq_fav_only", "Seq Favorites Only", false));
         addParam(mpc::boolParam("snd_fav_only", "Sound Favorites Only", false));
         addParam(mpc::boolParam("send_seq", "Send Seq to MPC", false));
-        addParam(mpc::floatParam("seq_out_status", "Seq Out", 0.0f, 1.0f, 0.0f, "", 3));   // set by Coupler
+        addParam(mpc::choiceParam("seq_out_status", "Seq Out", {"No MIDI port", "Port open", "Off: Prefs > MIDI", "MPC listening"}, 0));   // set by Coupler; a choice since 2.7.6 so the MPC shows the words itself
         // 2.4.1, appended: the Sequencer's proxies 1025..2560 (big panels such as πClideaN's)
         for (int k = kProxies; k < proxyTotal(0); ++k)
             addParam(mpc::floatParam(("seq_p" + std::to_string(k + 1)).c_str(), ("Seq P" + std::to_string(k + 1)).c_str(),
@@ -519,6 +519,7 @@ public:
     void parameterChanged(int index, float plainValue) override
     {
         if (tlQuiet_) return;   // Coupler itself is writing the value (it came from the hosted plugin)
+        if (index == kSeqOutStatus) { seqOutTouched_.store(true, std::memory_order_release); return; }   // a readout
         if (index >= kFavOnlyBase && index < kFavOnlyBase + kSlots)
         {
             Slot& sl = slots_[index - kFavOnlyBase];
@@ -1222,7 +1223,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2705;
+        info.version      = 2706;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -2297,7 +2298,19 @@ private:
                 if (s == 0)   // the SETUP page's "Seq Out" status follows the port
                 {
                     const int l = alsa_.outListeners();
-                    if (l != lastListeners_) { lastListeners_ = l; markAutomate(kSeqOutStatus); displayUpdatePending_.store(true, std::memory_order_release); }
+                    if (l != lastListeners_ || seqOutTouched_.exchange(false, std::memory_order_acq_rel))
+                    {
+                        lastListeners_ = l;
+                        // 2.7.6: the value moves with the status (0 no port, 1/3 port open, 2/3 off in Prefs, 1 listening),
+                        // so the MPC redraws the text: with the value always 0 the device showed no text at all
+                        const float code = l > 0 ? 1.0f : l == 0 ? 2.0f / 3.0f : (alsa_.available() ? 1.0f / 3.0f : 0.0f);
+                        tlQuiet_ = true;
+                        setNormalised(kSeqOutStatus, code);
+                        tlQuiet_ = false;
+                        markAutomate(kSeqOutStatus);
+                        displayUpdatePending_.store(true, std::memory_order_release);
+                        lanes::clog("Seq Out: %s", l > 0 ? "MPC listening" : l == 0 ? "off in Prefs > MIDI" : (alsa_.available() ? "port open" : "no MIDI port"));
+                    }
                 }
                 if (sl.choicesDirty.exchange(false, std::memory_order_acq_rel))
                 {
@@ -2418,6 +2431,7 @@ private:
     bool lastPadsToSound_ = false;
     int lastClipMode_ = 0;
     int lastListeners_ = -2;   // worker thread
+    std::atomic<bool> seqOutTouched_{false};   // 2.7.6: the user turned the Seq Out readout: put it back
     std::atomic<bool> displayUpdatePending_{false};
     std::atomic<uint32_t> automatePending_[kAutomateWords] = {};
     static constexpr int kNotifyBudget = 48;   // host notifications per 50 ms (audio thread)
