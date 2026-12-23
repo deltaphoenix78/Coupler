@@ -19,3 +19,4 @@ __pycache__/
 # OS cruft
 .DS_Store
 Thumbs.db
+plugins/Coupler/coupler-log.txt
