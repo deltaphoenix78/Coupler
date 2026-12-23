@@ -57,7 +57,7 @@ namespace {
 
 using namespace lanes;
 
-constexpr const char* kVersionText = "2.7.6";   // keep in step with plugin.json
+constexpr const char* kVersionText = "2.7.7";   // keep in step with plugin.json
 constexpr int kSlots         = 2;       // 0 = Sequencer, 1 = Sound Source
 constexpr int kProxies       = 1024;    // stand-ins per slot (Euclid's panel uses parameters up to 983)
 // 2.4.1, appended: more proxies for the Sequencer (big sequencer panels: πClideaN 1126 of its 4096 parameters,
@@ -624,6 +624,23 @@ public:
         out = innerText(index, effGetParamLabel);
         return true;
     }
+
+    // 2.7.6: the MPC shows the program name next to a loaded preset; Coupler has no built-in programs, so it said
+    // "Default". Now it names the pairing ("Sixteen04 + Foursome"), which changes when a Coupler preset loads.
+    bool formatProgramName(std::string& out) override
+    {
+        auto nameOf = [this](int s) -> std::string
+        {
+            const int i = loadedShown_[s].load(std::memory_order_acquire);
+            return i > 0 && i <= (int)plugins_.size() ? plugins_[(size_t)i - 1].name : std::string();
+        };
+        const std::string a = nameOf(0), b = nameOf(1);
+        out = a.empty() ? b : b.empty() ? a : a + " + " + b;
+        if (out.empty()) return false;
+        if (out.size() > 24) out.resize(24);
+        return true;
+    }
+    void programNameSet(const char* name) override { lanes::clog("host named the program: \"%s\"", name ? name : ""); }
 
     bool formatValue(int index, float plainValue, std::string& out) override
     {
@@ -1223,7 +1240,7 @@ private:
         info.name         = "Coupler";
         info.vendor       = "deltaphoenix78";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC('D', 'p', 'C', 'p');
-        info.version      = 2706;
+        info.version      = 2707;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1337,6 +1354,7 @@ private:
         std::unique_lock<std::mutex> lk(uiMutex_);
         sl.ui = h;
         sl.loadedIndex = index;
+        loadedShown_[s].store(index, std::memory_order_release);
         sl.clearRequested.store(h == nullptr, std::memory_order_release);
         Hosted* stale = sl.pending.exchange(h, std::memory_order_acq_rel);   // never reached the audio thread
         lk.unlock();
@@ -2431,6 +2449,7 @@ private:
     bool lastPadsToSound_ = false;
     int lastClipMode_ = 0;
     int lastListeners_ = -2;   // worker thread
+    std::atomic<int> loadedShown_[kSlots] = {};   // 2.7.6: plugin index loaded per slot, for the program name
     std::atomic<bool> seqOutTouched_{false};   // 2.7.6: the user turned the Seq Out readout: put it back
     std::atomic<bool> displayUpdatePending_{false};
     std::atomic<uint32_t> automatePending_[kAutomateWords] = {};

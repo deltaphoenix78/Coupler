@@ -316,6 +316,13 @@ int main(int argc, char** argv)
             std::printf("INFO  lit Shown values reported to the MPC: %d of %d (first missing at Root %d)\n", ok, n, firstBad);
             CHECK(ok == n, "every value the hosted plugin changes itself is reported to the MPC (no frozen controls)");
         }
+        // 2a4. 2.7.6: the program name the MPC shows names the pairing, not "Default"
+        {
+            char b[256] = {0};
+            rack.fx->dispatcher(rack.fx, effGetProgramName, 0, 0, b, 0.0f);
+            std::printf("INFO  program name: \"%s\"\n", b);
+            CHECK(std::string(b) != "Default" && std::string(b).find(" + ") != std::string::npos, "the program name names the loaded sequencer and sound source");
+        }
         // 2a3. 2.7: the MIDI effects sit between the sequencer and the sound source: Chance 0 % plays nothing,
         // FX On off plays again, Chance 100 % plays again
         {

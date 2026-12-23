@@ -412,6 +412,11 @@ public:
     // Optional: report a float parameter to the host as whole steps lo..hi (the host may then move it one step per
     // knob detent). Decided at run time, e.g. from files found on the drive. Return false to report nothing.
     virtual bool integerSteps(int index, int& lo, int& hi) { (void)index; (void)lo; (void)hi; return false; }
+    // Optional: the name the host shows for the current program when the plugin has no built-in programs
+    // (instead of "Default"), for example a name that follows what the plugin has loaded. Called on the UI thread.
+    virtual bool formatProgramName(std::string& out) { (void)out; return false; }
+    // Optional: the host named the current program (VST effSetProgramName). Called on the UI thread.
+    virtual void programNameSet(const char* name) { (void)name; }
 
     // ----- parameter declaration (call from your constructor) --------------
     int addParam(const Param& p)
@@ -812,6 +817,7 @@ public:
     }
 
     int numPrograms() const { return programs_.empty() ? 1 : (int)programs_.size(); }
+    int numProgramsBuiltIn() const { return (int)programs_.size(); }
     int currentProgram() const { return currentProgram_; }
     const char* programName(int i) const
     {
@@ -944,11 +950,16 @@ inline VstIntPtr dispatcher(AEffect* e, VstInt32 opcode, VstInt32 index, VstIntP
 
         case effSetProgram: p->setProgram((int)value); return 0;
         case effGetProgram: return p->currentProgram();
-        case effSetProgramName: return 0;
-        case effGetProgramName: copyString(str, kVstMaxProgNameLen + 1, p->programName(p->currentProgram())); return 0;
+        case effSetProgramName: if (str) p->programNameSet(str); return 0;
+        case effGetProgramName:
+            { std::string n; if (p->numProgramsBuiltIn() == 0 && p->formatProgramName(n)) copyString(str, kVstMaxProgNameLen + 1, n.c_str());
+              else copyString(str, kVstMaxProgNameLen + 1, p->programName(p->currentProgram())); }
+            return 0;
         case effGetProgramNameIndexed:
             if (index < 0 || index >= p->numPrograms()) return 0;
-            copyString(str, kVstMaxProgNameLen + 1, p->programName(index)); return 1;
+            { std::string n; if (p->numProgramsBuiltIn() == 0 && p->formatProgramName(n)) copyString(str, kVstMaxProgNameLen + 1, n.c_str());
+              else copyString(str, kVstMaxProgNameLen + 1, p->programName(index)); }
+            return 1;
 
         case effGetParamLabel:
             if (index < 0 || index >= p->numParams()) return 0;
