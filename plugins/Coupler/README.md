@@ -145,6 +145,9 @@ restart.
   saved the preset under: the MPC doesn't pass that name to the plugin.
 - A second Coupler on another track takes a while to open (the MPC decodes the favorites' artwork again); its port is
   named "Coupler Seq Out (2)".
+  Two Couplers work, but the screen can pause for a moment now and then: it is a lot for the MPC.
+- Heavy effect settings (big chords with ratchets and delay repeats) raise the CPU meter, because the sound source
+  plays many more notes; the effects themselves cost almost nothing (tested: 20 % normal, 35–40 % heavy, Live 3).
 - Plugins on a drive attached after Coupler loaded appear the next time it is loaded.
 - Standalone MPCs (Linux) only.
 - CPU: Coupler itself costs almost nothing; the two hosted plugins cost what they cost on their own tracks.
