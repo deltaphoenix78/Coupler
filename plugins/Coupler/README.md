@@ -141,6 +141,10 @@ restart.
 - A panel's choice lists show the plugin's live value text; a panel that relied on its own fixed replacement lists
   for discrete steps turns smoothly instead of in steps on the data wheel (the plugin still snaps to its choices).
 - The MPC's own preset browser lists Coupler presets, not the hosted plugins'.
+- After a Coupler preset loads, Coupler's program name shows the pairing ("Sixteen04 + BBrigadier"), not the name you
+  saved the preset under: the MPC doesn't pass that name to the plugin.
+- A second Coupler on another track takes a while to open (the MPC decodes the favorites' artwork again); its port is
+  named "Coupler Seq Out (2)".
 - Plugins on a drive attached after Coupler loaded appear the next time it is loaded.
 - Standalone MPCs (Linux) only.
 - CPU: Coupler itself costs almost nothing; the two hosted plugins cost what they cost on their own tracks.
